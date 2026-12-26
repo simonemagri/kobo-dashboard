@@ -1,0 +1,759 @@
+/* kdash: ciclo principale. Codici d'uscita: 0 ok (solo prove), 1 errore, 3 schermo non funzionante, 10 spegnimento chiesto. */
+#include "model.h"
+#include "platform.h"
+#include "coda.h"
+#include "render_ext.h"
+#include "versione.h"
+#include "mbedtls/sha256.h"
+#include "textutil.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define F_CFG PL_DIR "/impostazioni.txt"
+#define F_CACHE PL_DIR "/dati.bin"
+#define F_SPUNTE PL_DIR "/spunte.bin"
+#define F_TENT PL_DIR "/tentativi"
+#define F_ORARIO PL_DIR "/orario.txt"
+#define F_PROVA PL_DIR "/in_prova"         /* versione appena installata, non ancora vissuta 60 s (vedi run.sh) */
+#define F_RIFIUTATA PL_DIR "/rifiutata"    /* numero dell'ultima versione tolta perche' non funzionava */
+#define NUOVO PL_DIR "/nuovo"
+#define NSRC 5                         /* 0 = Todoist, 1..4 = calendari */
+#define METEO_VALE (12 * 3600)
+#define MAX_PAGINE 10
+#define POI_RESTA 120                  /* secondi senza tocchi, poi la lista "Poi" torna alla giornata */
+
+/* ---- dati, tenuti divisi per fonte: se una fonte fallisce restano i suoi dati vecchi ---- */
+typedef struct {
+  char magia[4];
+  uint32_t vers, dim;                  /* sizeof(dati): se cambia la struttura la cache vecchia si ignora */
+  int32_t n[NSRC];
+  int64_t agg, agg_meteo;              /* ora dell'ultimo aggiornamento riuscito (Todoist) e del meteo; 0 = mai */
+  kd_weather meteo;
+  char cfg_json[2048];
+  kd_orario orario;
+  kd_item v[NSRC][KD_MAX_ITEMS];
+  uint32_t crc;
+} dati;
+static dati D, *N;                     /* N: copia di lavoro durante lo scaricamento */
+static kd_config C;
+static int cfg_rc = -1;                /* esito di kd_config_load */
+static uint8_t *px, *mostrato;
+static int giorno_pieno;               /* giorno dell'ultimo ridisegno completo */
+static bool ho_mostrato, sano;
+static coda S;                         /* spunte: le scrive solo il processo principale */
+static kd_item tutti[KD_MAX_ITEMS + FATTE_MAX];
+static kd_model M;                     /* modello dell'ultimo disegno: gli indici di kd_hits si riferiscono a questo */
+static int vista_tocco = -1, giorno_vista;
+static int mese;                       /* mese del calendario, 0 = in corso */
+static int pagina_poi;                 /* pagina della lista "Poi" */
+static bool standby;                  /* collegamenti sospesi col tasto; non si ricorda allo spegnimento */
+static int luce, luce_prima;             /* livello acceso ora; quello da rimettere uscendo dallo standby */
+static void in_standby(bool si) {
+  if (si == standby) return;
+  standby = si;
+  if (si) { luce_prima = luce; luce = 0; } else if (!luce) luce = luce_prima;
+  pl_light(luce);
+  pl_log(si ? "standby" : "di nuovo in rete");
+}
+static bool pulizia = true;           /* al prossimo ridisegno completo toglie le ombre */
+static bool dati_nuovi, riaperta;     /* appena scaricati; una riapertura e' arrivata a Todoist */
+static int parziali;                   /* aggiornamenti senza lampeggio dall'ultimo completo */
+static int64_t ultimo_tocco;
+static int64_t nato;
+
+typedef enum { ES_MAI = 0, ES_OK, ES_MODULO, ES_NONTROVATA, ES_PASSWORD, ES_IP, ES_ALTRO, ES_TOKEN, ES_SERVER } esito;
+static esito ultimo = ES_MAI;
+static int falliti, pwd_falliti;
+
+static uint32_t crc32_(const void *p, size_t n) {
+  const uint8_t *b = p;
+  uint32_t c = ~0u;
+  while (n--) { c ^= *b++; for (int i = 0; i < 8; i++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1))); }
+  return ~c;
+}
+static bool ora_ok(time_t t) { return t > 1735689600; }  /* dopo il 2025-01-01: orologio credibile */
+
+#define F_CACHE_TMP PL_TMP "/dati.bin"   /* copia in memoria: il passaggio dal figlio funziona anche se la FAT ha problemi */
+static void cache_leggi(const char *da) {
+  char b[512];
+  FILE *f = fopen(pl_path(b, sizeof b, da), "rbe");
+  if (!f) return;
+  dati *t = malloc(sizeof *t);
+  bool ok = t && fread(t, 1, sizeof *t, f) == sizeof *t && fgetc(f) == EOF && !memcmp(t->magia, "KDC1", 4) && t->vers == 1 &&
+            t->dim == sizeof *t && t->crc == crc32_(t, offsetof(dati, crc));
+  fclose(f);
+  for (int s = 0; ok && s < NSRC; s++) if (t->n[s] < 0 || t->n[s] > KD_MAX_ITEMS) ok = false;
+  if (ok) {
+    for (int s = 0; s < NSRC; s++) for (int i = 0; i < t->n[s]; i++) {
+      kd_item *k = &t->v[s][i];
+      k->title[sizeof k->title - 1] = k->time[sizeof k->time - 1] = k->sort[sizeof k->sort - 1] = k->phase[sizeof k->phase - 1] = k->id[sizeof k->id - 1] = 0;
+    }
+    t->cfg_json[sizeof t->cfg_json - 1] = t->meteo.text[sizeof t->meteo.text - 1] = t->meteo.place[sizeof t->meteo.place - 1] = 0;
+    D = *t;
+  } else pl_log("cache rovinata o di un'altra versione: la ignoro");
+  free(t);
+}
+static void cache_scrivi(void) {
+  static uint32_t scritta;
+  memcpy(D.magia, "KDC1", 4);
+  D.vers = 1;
+  D.dim = sizeof D;
+  D.crc = crc32_(&D, offsetof(dati, crc));
+  if (D.crc == scritta) return;
+  if (pl_write_atomic(F_CACHE_TMP, &D, sizeof D)) pl_log("cache: /tmp piena");
+  if (pl_write_atomic(F_CACHE, &D, sizeof D)) pl_log("cache: scrittura fallita (disco pieno?)");
+  else scritta = D.crc;
+}
+
+static void carica_config(void) {
+  char b[512];
+  kd_config_defaults(&C);
+  cfg_rc = kd_config_load(&C, pl_path(b, sizeof b, F_CFG));
+  if (!cfg_rc && (!C.wifi_ssid[0] || !C.token[0])) cfg_rc = -4;
+  pl_touch_mode(C.touch_mode);
+  FILE *f = fopen(pl_path(b, sizeof b, F_ORARIO), "re");
+  if (f) { char t[2048]; size_t n = fread(t, 1, sizeof t - 1, f); t[n] = 0; fclose(f); kd_parse_orario(t, &C.orario); }
+  if (D.orario.n > 0 && D.orario.n <= KD_ORE) C.orario = D.orario;
+  if (D.cfg_json[0] && kd_config_apply_json(&C, D.cfg_json)) pl_log("\"Kobo config\" non valida: uso i valori normali");
+}
+
+/* ---- rete ---- */
+/* Nelle prove (--fake-root) le risposte vengono da DIR/rete/NOME, con eventuale codice HTTP in DIR/rete/NOME.codice */
+static int prendi(const char *nome, const char *url, const char *bearer, kd_resp *r, int t, size_t max) {
+  memset(r, 0, sizeof *r);
+  if (!pl_fake()) return kd_get(url, bearer, r, t, max);
+  char a[64], b[512];
+  snprintf(a, sizeof a, "/rete/%s.codice", nome);
+  r->status = 200;
+  FILE *f = fopen(pl_path(b, sizeof b, a), "re");
+  if (f) { if (fscanf(f, "%d", &r->status) != 1) r->status = 0; fclose(f); }
+  snprintf(a, sizeof a, "/rete/%s", nome);
+  f = fopen(pl_path(b, sizeof b, a), "rbe");
+  if (!f) { r->status = 0; return -1; }
+  r->body = malloc(max + 1);
+  if (r->body) { r->len = fread(r->body, 1, max, f); r->body[r->len] = 0; }
+  fclose(f);
+  return r->body && r->status >= 200 && r->status < 300 ? 0 : -1;     /* come kd_get */
+}
+static void codifica(char *o, size_t n, const char *s) {
+  size_t k = 0;
+  for (; *s && k + 4 < n; s++) {
+    unsigned char c = (unsigned char) *s;
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' || c == '~') o[k++] = (char) c;
+    else k += (size_t) snprintf(o + k, n - k, "%%%02X", c);
+  }
+  o[k] = 0;
+}
+static esito scarica_todoist(void) {
+  char cur[512] = "", enc[1600], url[1800], nome[24];
+  kd_item *pag = malloc(sizeof(kd_item) * KD_MAX_ITEMS);
+  if (!pag) return ES_SERVER;
+  int n = 0, pagina = 0;
+  esito e = ES_OK;
+  N->cfg_json[0] = 0;
+  memset(&kd_orario_letto, 0, sizeof kd_orario_letto);
+  do {
+    kd_resp r;
+    codifica(enc, sizeof enc, cur);
+    snprintf(url, sizeof url, "https://api.todoist.com/api/v1/tasks?limit=200%s%s", cur[0] ? "&cursor=" : "", enc);
+    if (pagina) snprintf(nome, sizeof nome, "todoist%d", pagina + 1); else strcpy(nome, "todoist");
+    int k = -1, g = 0;
+    for (int prova = 0; prova < 3; prova++) {
+      if (prova) { kd_resp_free(&r); if (!pl_fake()) sleep(3); }
+      g = prendi(nome, url, C.token, &r, 30, 4u << 20);
+      if (r.status > 0 && r.status < 500 && r.status != 429 && (!g || r.status >= 400)) break;
+    }
+    if (r.status == 401 || r.status == 403) e = ES_TOKEN;
+    else if (g || r.status != 200 || !r.body) e = ES_SERVER;
+    else if ((k = kd_parse_todoist(r.body, NULL, pag, KD_MAX_ITEMS, N->cfg_json, sizeof N->cfg_json, cur, sizeof cur)) < 0) e = ES_SERVER;
+    if (e != ES_OK) pl_log("todoist: pagina %d, codice %d %s", pagina + 1, r.status, e == ES_SERVER ? r.err : "token rifiutato");
+    kd_resp_free(&r);
+    for (int i = 0; i < k; i++) kd_push(N->v[0], KD_MAX_ITEMS, &n, &pag[i]);
+  } while (e == ES_OK && cur[0] && ++pagina < MAX_PAGINE);
+  free(pag);
+  N->n[0] = n;
+  return e;
+}
+static bool scarica_meteo(void) {
+  char u[400];
+  kd_resp r;
+  snprintf(u, sizeof u, "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code"
+           "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=Europe%%2FRome&forecast_days=7", C.lat, C.lon);
+  kd_weather w = { 0 };
+  bool ok = !prendi("meteo", u, NULL, &r, 20, 65536) && r.status == 200 && r.body && !kd_parse_weather(r.body, &w);
+  if (!ok) pl_log("meteo: codice %d %s", r.status, r.err);
+  kd_resp_free(&r);
+  if (!ok) return false;
+  w.valid = true;
+  snprintf(w.place, sizeof w.place, "%s", C.place);
+  D.meteo = w;
+  D.agg_meteo = time(NULL);
+  return true;
+}
+static void scarica_ics(int oggi) {
+  int da = kd_ymd_add(oggi / 100 * 100 + 1, -7), a = kd_ymd_add(oggi, 62);
+  for (int s = 1; s < NSRC; s++) {
+    if (s > C.n_ics) { D.n[s] = 0; continue; }
+    char u[600], nome[16];
+    kd_resp r;
+    const char *q = C.ics_url[s - 1];
+    if (!strncasecmp(q, "webcal://", 9)) snprintf(u, sizeof u, "https://%s", q + 9);
+    else snprintf(u, sizeof u, "%s", q);
+    snprintf(nome, sizeof nome, "ics%d", s);
+    int n = -1;
+    if (!prendi(nome, u, NULL, &r, 30, 8u << 20) && r.status == 200 && r.body) n = kd_parse_ics(r.body, C.ics_cat[s - 1], da, a, N->v[s], KD_MAX_ITEMS);
+    if (n >= 0) { memcpy(D.v[s], N->v[s], sizeof D.v[s]); D.n[s] = n; }
+    else pl_log("calendario %d: codice %d", s, r.status);  /* mai l'indirizzo: contiene una chiave privata */
+    kd_resp_free(&r);
+  }
+}
+static int data_locale(time_t t, int *ora);
+static int data_locale(time_t t, int *ora) {
+  struct tm tm;
+  if (!localtime_r(&t, &tm)) return 0;
+  if (ora) *ora = tm.tm_hour;
+  return (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
+}
+
+/* ---- lavoro in rete: gira in un processo figlio, cosi' il tocco resta vivo e un blocco della rete non ferma niente.
+   Il figlio riceve una copia delle spunte da inviare e risponde su una pipe; scrive solo la cache dei dati.
+   Le spunte su disco le scrive sempre e solo il processo principale: nessun dato e' condiviso fra i due. ---- */
+typedef struct { uint8_t tipo, esito; coda_voce v; } risposta;       /* tipo 1 = una spunta, 2 = fine (esito generale) */
+static int invia_spunta(const coda_voce *v) {
+  char u[160], nome[64];
+  kd_resp r;
+  int k;
+  snprintf(u, sizeof u, "https://api.todoist.com/api/v1/tasks/%s/%s", v->id, v->op == OP_CHIUDI ? "close" : "reopen");
+  if (pl_fake()) {
+    snprintf(nome, sizeof nome, "%s-%s", v->op == OP_CHIUDI ? "close" : "reopen", v->id);
+    char b[512];
+    FILE *f = fopen(pl_path(b, sizeof b, "/rete/inviate.log"), "ae");
+    if (f) { fprintf(f, "%s\n", nome); fclose(f); }
+    memset(&r, 0, sizeof r);
+    r.status = 204;
+    f = fopen(pl_path(b, sizeof b, "/rete/post.codice"), "re");
+    if (f) { if (fscanf(f, "%d", &r.status) != 1) r.status = 0; fclose(f); }
+    k = r.status >= 200 && r.status < 300 ? 0 : r.status ? -1 : -2;
+  } else k = kd_post(u, C.token, "", &r, 25, 65536);
+  /* 5xx: forse e' stata eseguita lo stesso. 400/403/404/410: riprovare non serve, vale solo per quell'attivita'; il token lo giudica 401 */
+  int e = !k ? INV_OK : k == -2 || r.status >= 500 ? INV_AMBIGUO
+          : r.status == 400 || r.status == 403 || r.status == 404 || r.status == 410 ? INV_OK
+          : r.status == 401 ? INV_TOKEN : INV_RIPROVA;
+  if (k) pl_log("spunta: codice %d %s", r.status, r.err);
+  kd_resp_free(&r);
+  return e;
+}
+/* ---- versione nuova del programma, gira nel figlio. Qui si scarica e si controlla soltanto: la mette al suo posto run.sh.
+   INDIRIZZO/versione.txt: "KDASH numero", poi una riga "sha256 byte nome" per ognuno dei file; i file stanno in INDIRIZZO/vNUMERO/ */
+static void aggiorna_programma(void) {
+  static const char *const NOMI[] = { "kdash", "fbink", "run.sh", "wifi-on.sh", "wifi-off.sh" };
+  char b[512], u[320], a[160], somme[5 * 90], riga[64];
+  kd_resp r;
+  int n = 0, rif = 0, k = 0;
+  if (!C.agg_url[0]) return;
+  snprintf(u, sizeof u, "%s/versione.txt", C.agg_url);
+  int e = prendi("versione", u, NULL, &r, 20, 4096);
+  if (e || r.status != 200 || !r.body) { if (r.status && r.status != 404) pl_log("versione nuova: codice %d", r.status); kd_resp_free(&r); return; }
+  char testo[4097];
+  snprintf(testo, sizeof testo, "%s", r.body);
+  kd_resp_free(&r);
+  if (sscanf(testo, "KDASH %d", &n) != 1 || n <= KDASH_VERS || n > 99999) return;
+  FILE *f = fopen(pl_path(b, sizeof b, F_RIFIUTATA), "re");
+  if (f) { if (fscanf(f, "%d", &rif) != 1) rif = 0; fclose(f); }
+  if (n == rif || !access(pl_path(b, sizeof b, NUOVO "/pronto"), F_OK)) return;
+  mkdir(pl_path(b, sizeof b, NUOVO), 0755);
+  somme[0] = 0;
+  for (; k < 5; k++) {
+    char sha[65] = "", nome[24] = "";
+    long byte = 0;
+    bool trovato = false;
+    for (const char *p = testo; p && *p && !trovato; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+      trovato = sscanf(p, "%64[0-9a-f] %ld %23[a-z.-]", sha, &byte, nome) == 3 && strlen(sha) == 64 && !strcmp(nome, NOMI[k]);
+    if (!trovato || byte < 16 || byte > 6 << 20) { pl_log("versione %d: elenco incompleto (%s)", n, NOMI[k]); break; }
+    snprintf(u, sizeof u, "%s/v%d/%s", C.agg_url, n, NOMI[k]);
+    snprintf(a, sizeof a, "f-%s", NOMI[k]);
+    unsigned char h[32];
+    char hx[65];
+    bool ok = !prendi(a, u, NULL, &r, 180, (size_t) byte + 1) && r.status == 200 && r.body && r.len == (size_t) byte && !mbedtls_sha256((const unsigned char *) r.body, r.len, h, 0);
+    for (int i = 0; ok && i < 32; i++) snprintf(hx + 2 * i, 3, "%02x", h[i]);
+    if (ok && strcmp(hx, sha)) ok = false;
+    snprintf(a, sizeof a, NUOVO "/%s", NOMI[k]);
+    if (ok && pl_write_atomic(a, r.body, r.len)) { pl_log("versione %d: disco pieno?", n); ok = false; }
+    else if (!ok) pl_log("versione %d: %s non arrivato bene (codice %d)", n, NOMI[k], r.status);
+    kd_resp_free(&r);
+    if (!ok) break;
+    size_t l = strlen(somme);
+    snprintf(somme + l, sizeof somme - l, "%s  %s\n", sha, NOMI[k]);
+  }
+  if (k < 5) return;
+  snprintf(riga, sizeof riga, "%d\n", n);
+  if (!pl_write_atomic(NUOVO "/sha256.txt", somme, strlen(somme)) && !pl_write_atomic(NUOVO "/pronto", riga, strlen(riga))) pl_log("versione %d scaricata", n);
+}
+static bool rispondi(int fd, const risposta *r) { return write(fd, r, sizeof *r) == (ssize_t) sizeof *r; }
+static esito in_rete(int fd, const coda_voce *v, int nv, bool tutto) {
+  int64_t t0 = pl_mono();
+  int w = pl_wifi_on(C.wifi_ssid, C.wifi_pass), fatte = 0;
+  esito e = w == WF_OK ? ES_OK : w == WF_MODULO ? ES_MODULO : w == WF_NON_TROVATA ? ES_NONTROVATA : w == WF_PASSWORD ? ES_PASSWORD : w == WF_IP ? ES_IP : ES_ALTRO;
+  if (e == ES_OK && (tutto || !ora_ok(time(NULL))) && !pl_fake() && !kd_time_sync()) {
+    char *a[] = { "hwclock", "-w", "-u", NULL };
+    if (pl_run(a, 10)) pl_log("hwclock: non riesco a salvare l'ora");
+  }
+  bool ko = false;
+  for (int i = 0; i < nv; i++) {
+    risposta r = { .tipo = 1, .esito = INV_RIPROVA, .v = v[i] };
+    if (e == ES_OK) r.esito = (uint8_t) invia_spunta(&v[i]);
+    if (r.esito == INV_TOKEN) e = ES_TOKEN;
+    fatte += r.esito == INV_OK;
+    ko |= r.esito == INV_RIPROVA || r.esito == INV_AMBIGUO;
+    rispondi(fd, &r);
+  }
+  if (e == ES_OK && ko && !tutto) e = ES_SERVER;        /* cosi' valgono le attese 5/10/20 minuti */
+  if (e == ES_OK && tutto) {
+    N = calloc(1, sizeof *N);
+    e = N ? scarica_todoist() : ES_SERVER;
+    if (e == ES_OK) {
+      memcpy(D.v[0], N->v[0], sizeof D.v[0]);
+      D.n[0] = N->n[0];
+      memcpy(D.cfg_json, N->cfg_json, sizeof D.cfg_json);
+      if (kd_orario_letto.n) D.orario = kd_orario_letto;
+      D.agg = time(NULL);
+      carica_config();
+    }
+    if (C.show_meteo) scarica_meteo();
+    if (N) scarica_ics(data_locale(time(NULL), NULL));
+    cache_scrivi();
+    if (e == ES_OK) aggiorna_programma();
+  }
+  pl_wifi_off();
+  static const char *const nomi[] = { "", "ok", "Wi-Fi non si accende", "rete non trovata", "password Wi-Fi errata", "niente indirizzo IP", "collegamento fallito", "token rifiutato", "Todoist non risponde" };
+  pl_log("%s: %s, %d s, %d attivita', batteria %d, spunte %d/%d", tutto ? "aggiornamento" : "invio spunte", nomi[e], (int) (pl_mono() - t0), (int) D.n[0], pl_battery(), fatte, nv);
+  return e;
+}
+static struct { pid_t pid; int fd; bool tutto; int64_t t0; size_t pieni; uint8_t buf[sizeof(risposta)]; coda_voce v[CODA_MAX]; int nv; bool finito; esito e; } FI = { .pid = -1, .fd = -1 };
+static int scrivi_spunte(const void *p, size_t n) { return pl_write_atomic(F_SPUNTE, p, n); }
+static void salva_spunte(void) { if (coda_salva(&S, scrivi_spunte)) pl_log("spunte: scrittura fallita (disco pieno?)"); }
+static void segno_vita(void);
+static int disegna(bool tocco);
+static bool figlio_parti(bool tutto) {
+  int p[2];
+  if (FI.pid > 0 || pipe2(p, O_CLOEXEC)) return false;
+  FI.nv = coda_prendi(&S, FI.v, CODA_MAX);
+  if (FI.nv) salva_spunte();             /* "in invio" sul disco PRIMA di inviare */
+  pid_t f = fork();
+  if (f < 0) {
+    for (int i = 0; i < FI.nv; i++) coda_esito(&S, &FI.v[i], INV_RIPROVA);
+    close(p[0]); close(p[1]);
+    return false;
+  }
+  if (!f) {
+    close(p[0]);
+    prctl(PR_SET_PDEATHSIG, SIGKILL);    /* mai un figlio orfano che usa il Wi-Fi del programma ripartito */
+    alarm(tutto ? 900 : 600);
+    risposta r = { .tipo = 2 };
+    r.esito = (uint8_t) in_rete(p[1], FI.v, FI.nv, tutto);
+    rispondi(p[1], &r);
+    _exit(0);
+  }
+  close(p[1]);
+  fcntl(p[0], F_SETFL, O_NONBLOCK);
+  FI.pid = f; FI.fd = p[0]; FI.tutto = tutto; FI.t0 = pl_mono(); FI.pieni = 0; FI.finito = false; FI.e = ES_ALTRO;
+  pl_figlio(p[0]);
+  return true;
+}
+/* vero quando il figlio ha concluso (bene o male) */
+static bool figlio_leggi(void) {
+  if (FI.pid <= 0) return false;
+  for (;;) {
+    ssize_t k = read(FI.fd, FI.buf + FI.pieni, sizeof FI.buf - FI.pieni);
+    if (k < 0 && errno == EINTR) continue;
+    if (k < 0 && errno == EAGAIN) return false;
+    if (k <= 0) break;
+    if ((FI.pieni += (size_t) k) < sizeof FI.buf) continue;
+    risposta r;
+    memcpy(&r, FI.buf, sizeof r);
+    FI.pieni = 0;
+    if (r.tipo == 2) { FI.finito = true; FI.e = (esito) r.esito; }
+    else {
+      coda_esito(&S, &r.v, r.esito);
+      if (r.v.op == OP_RIAPRI && r.esito == INV_OK && !FI.tutto) riaperta = true;
+      for (int i = 0; i < FI.nv; i++) if (!strcmp(FI.v[i].id, r.v.id)) { FI.v[i] = FI.v[--FI.nv]; break; }
+      salva_spunte();
+    }
+  }
+  int st = 0;
+  waitpid(FI.pid, &st, 0);
+  close(FI.fd);
+  pl_figlio(-1);
+  if (!FI.finito) {
+    pl_log("lavoro in rete interrotto (stato %d)", st);
+    for (int i = 0; i < FI.nv; i++) coda_esito(&S, &FI.v[i], INV_AMBIGUO);
+    if (FI.nv) salva_spunte();
+    pl_wifi_off();
+  }
+  FI.pid = -1; FI.fd = -1;
+  if (FI.tutto || FI.e != ES_OK) {
+    if (FI.e == ES_OK) falliti = 0; else falliti++;
+    pwd_falliti = FI.e == ES_PASSWORD ? pwd_falliti + 1 : 0;
+    ultimo = FI.e;
+  }
+  if (FI.tutto) { cache_leggi(F_CACHE_TMP); carica_config(); dati_nuovi = true; }
+  if (FI.tutto && FI.e == ES_OK && coda_incerte(&S)) { coda_verifica(&S, D.v[0], D.n[0]); salva_spunte(); }
+  return true;
+}
+static void figlio_ferma(void) {          /* spegnimento durante un lavoro in rete */
+  if (FI.pid <= 0) return;
+  kill(FI.pid, SIGKILL);
+  fcntl(FI.fd, F_SETFL, 0);              /* aspetta davvero la fine: poi si spegne il Wi-Fi */
+  figlio_leggi();
+}
+
+/* ---- modello e schermo ---- */
+static void messaggio(char *m, size_t n) {
+  m[0] = 0;
+  if (cfg_rc == -1) snprintf(m, n, "Mancano le impostazioni\nNon trovo il file impostazioni.txt nella cartella .adds/kdash");
+  else if (cfg_rc == -4) snprintf(m, n, "Mancano le impostazioni\nServono nome del Wi-Fi e token di Todoist in impostazioni.txt");
+  else if (cfg_rc) snprintf(m, n, "Impostazioni da correggere\nControlla nome Wi-Fi (max 32), password (da 8 a 63) e token in impostazioni.txt");
+  else if (ultimo == ES_TOKEN) snprintf(m, n, "Token Todoist rifiutato\nCopiane uno nuovo da Todoist, Impostazioni, Integrazioni, Sviluppatore");
+  else if (ultimo == ES_PASSWORD && (!D.agg || pwd_falliti >= 3)) snprintf(m, n, "Password Wi-Fi errata\nControlla WIFI_PASSWORD in impostazioni.txt");
+  else if (D.agg) return;              /* ci sono dati: si mostrano quelli, il piede dice "senza rete" */
+  else switch (ultimo) {
+    case ES_MAI: snprintf(m, n, "Un attimo\nMi collego al Wi-Fi e scarico le attivit\xC3\xA0"); break;
+    case ES_NONTROVATA: snprintf(m, n, "Wi-Fi non trovato\nNon vedo \xC2\xAB%.32s\xC2\xBB. Deve essere una rete a 2,4 GHz", C.wifi_ssid); break;
+    case ES_MODULO: snprintf(m, n, "Il Wi-Fi non si accende\nRiprovo tra poco. Se continua, spegni e riaccendi il Kobo"); break;
+    case ES_IP: snprintf(m, n, "Collegato ma senza internet\nIl router non mi d\xC3\xA0 un indirizzo. Riprovo tra poco"); break;
+    case ES_SERVER: snprintf(m, n, "Todoist non risponde\nRiprovo tra poco. Controlla che il Wi-Fi abbia internet"); break;
+    default: snprintf(m, n, "Wi-Fi non collegato\nRiprovo tra poco. Per provare subito premi il tasto accensione");
+  }
+}
+static int modello(kd_model *m, kd_item *tt) {
+  time_t t = time(NULL);
+  memset(m, 0, sizeof *m);
+  m->items = tt;
+  m->today = ora_ok(t) ? data_locale(t, NULL) : 0;
+  /* a mezzanotte le fatte di ieri si dimenticano: vanno tolte anche dai dati vecchi, o tornerebbero da fare */
+  if (m->today && S.giorno && m->today != S.giorno)
+    for (int k = 0; k < S.nf; k++) for (int i = 0; !S.incerta[k] && i < D.n[0]; i++)
+      if (!S.f[k].job && !strcmp(D.v[0][i].id, S.f[k].id) && D.v[0][i].date == S.f[k].date) { memmove(&D.v[0][i], &D.v[0][i + 1], (size_t) (--D.n[0] - i) * sizeof(kd_item)); break; }
+  int n = 0;
+  for (int s = 0; s < NSRC; s++) for (int i = 0; i < D.n[s]; i++) kd_push(tt, KD_MAX_ITEMS, &n, &D.v[s][i]);
+  coda_giorno(&S, m->today);
+  n = coda_fondi(&S, tt, n, KD_MAX_ITEMS, m->today);
+  kd_sort(tt, n);
+  m->n = n;
+  if (D.meteo.valid && t - D.agg_meteo < METEO_VALE && t >= D.agg_meteo - 3600) m->weather = D.meteo;
+  if (D.agg) {
+    time_t a = (time_t) D.agg;
+    struct tm tm;
+    if (localtime_r(&a, &tm)) strftime(m->updated, sizeof m->updated, "%H:%M", &tm);
+  }
+  m->battery = pl_battery();
+  m->charging = pl_in_carica();
+  m->standby = standby;
+  m->busy = FI.pid > 0 && FI.tutto;
+  m->light = luce;
+  strcpy(m->version, KDASH_NOME);
+  m->offline = ultimo > ES_OK && ultimo != ES_TOKEN;
+  messaggio(m->message, sizeof m->message);
+  if (!m->today && !m->message[0] && ultimo == ES_MAI) snprintf(m->message, sizeof m->message, "Un attimo\nMi collego al Wi-Fi per sapere che ore sono");
+  return m->today;
+}
+/* 0 fatto o niente da fare, -1 schermo non aggiornato. tocco = dopo una spunta: righe ferme e solo il riquadro cambiato. */
+static int disegna(bool tocco) {
+  int oggi = modello(&M, tutti);
+  if (oggi != giorno_vista) { giorno_vista = oggi; vista_tocco = -1; }
+  kd_render_page(pagina_poi);
+  kd_render_month(mese);
+  kd_config c = C;
+  if (vista_tocco >= 0) c.view = (kd_view) vista_tocco;
+  static bool fermo;                     /* resta vero finche' non c'e' un ridisegno completo, altrimenti le righe salterebbero */
+  if (tocco) fermo = true;
+  kd_render_keep_order(fermo);
+  if (kd_render(&M, &c, px)) { pl_log("disegno fallito"); return -1; }
+  size_t sopra = (size_t) KD_FOOTER_Y * KD_W, tot = (size_t) KD_H * KD_W;
+  bool diverso = !ho_mostrato || memcmp(px, mostrato, sopra), pieno = !ho_mostrato || oggi != giorno_pieno || (diverso && !tocco);
+  if (pieno && fermo) {
+    fermo = false;
+    kd_render_keep_order(false);
+    if (kd_render(&M, &c, px)) return -1;
+  }
+  if (!pieno && diverso) {
+    int x0 = KD_W, x1 = -1, y0 = KD_H, y1 = -1;
+    for (int y = 0; y < KD_FOOTER_Y; y++) {
+      const uint8_t *a = px + (size_t) y * KD_W, *b = mostrato + (size_t) y * KD_W;
+      if (!memcmp(a, b, KD_W)) continue;
+      if (y < y0) y0 = y;
+      y1 = y;
+      int i = 0, j = KD_W - 1;
+      while (a[i] == b[i]) i++;
+      while (a[j] == b[j]) j--;
+      if (i < x0) x0 = i;
+      if (j > x1) x1 = j;
+    }
+    x0 &= ~7; x1 |= 7; y0 &= ~7; y1 |= 7;   /* il controllore dello schermo lavora a blocchi di 8 */
+    if (x1 >= KD_W) x1 = KD_W - 1;
+    if (y1 >= KD_FOOTER_Y) y1 = KD_FOOTER_Y - 1;
+    if (pl_show_rect(px, x0, y0, x1 - x0 + 1, y1 - y0 + 1)) return -1;
+    memcpy(mostrato, px, sopra);
+    parziali++;
+    if (dati_nuovi) pl_tocchi_scarta();
+    dati_nuovi = false;
+  }
+  if (!pieno && !memcmp(px + sopra, mostrato + sopra, tot - sopra)) return 0;
+  if (!pieno && tocco) return 0;          /* il piede puo' aspettare */
+  static int vista_su = -1;              /* una pagina rimasta ferma piu' di un minuto lascia l'ombra */
+  static int64_t da;
+  if (pieno && (oggi != giorno_pieno || (vista_su != (int) c.view && pl_mono() - da > 60))) pulizia = true;
+  if (pl_show(px, pieno ? pulizia ? 2 : 1 : 0)) return -1;
+  if (pieno) { pulizia = false; if (vista_su != (int) c.view) { vista_su = (int) c.view; da = pl_mono(); } }
+  memcpy(mostrato, px, tot);
+  if (pieno) { giorno_pieno = oggi; parziali = 0; dati_nuovi = false; pl_tocchi_scarta(); }   /* tocchi fatti sulle righe di prima */
+  ho_mostrato = true;
+  return 0;
+}
+/* ritorna: 0 niente, 1 spunta cambiata, 2 vista cambiata, 3 aggiorna subito */
+static int tocchi(void) {
+  int x, y, es = 0;
+  while (pl_tocco(&x, &y)) {
+    ultimo_tocco = pl_mono();
+    if (M.message[0]) { es = 3; continue; }                       /* schermata di avviso: toccare = riprova */
+    kd_hit h[64];
+    int n = kd_hits(h, 64);
+    for (int i = 0; i < n; i++) {
+      if (x < h[i].x || y < h[i].y || x >= h[i].x + h[i].w || y >= h[i].y + h[i].h) continue;
+      if (h[i].action == HIT_TASK && h[i].item >= 0 && h[i].item < M.n) {
+        if (es == 2) break;                                       /* gli indici sono di una vista gia' cambiata */
+        kd_item it = tutti[h[i].item];
+        if (coda_tocca(&S, &it, M.today)) {
+          if (it.done) {                                            /* riaperta: se Todoist non la mandava piu' va rimessa in elenco */
+            bool c = false;
+            for (int q = 0; q < D.n[0]; q++) c |= !strcmp(D.v[0][q].id, it.id);
+            int q = D.n[0];
+            it.done = false;
+            if (!c) { kd_push(D.v[0], KD_MAX_ITEMS, &q, &it); D.n[0] = q; }
+          }
+          salva_spunte(); es = 1; disegna(true);
+        }
+      } else if (h[i].action == HIT_VIEW_MESE) { vista_tocco = VIEW_MESE; mese = 0; es = 2; }
+      else if (h[i].action == HIT_MESE_PRIMA || h[i].action == HIT_MESE_DOPO) { mese = kd_render_month_now() + (h[i].action == HIT_MESE_DOPO ? 1 : -1); es = 2; }
+      else if (h[i].action == HIT_VIEW_ORARIO) { vista_tocco = VIEW_ORARIO; es = 2; }
+      else if (h[i].action == HIT_VIEW_LUCE) { vista_tocco = VIEW_LUCE; es = 2; }
+      else if (h[i].action == HIT_LUCE) { luce = h[i].item; pl_light(luce); disegna(true); }
+      else if (h[i].action == HIT_VIEW_METEO) {                     /* la settimana si scarica quando la si guarda */
+        vista_tocco = VIEW_METEO;
+        disegna(false);
+        es = !standby && (time(NULL) - D.agg_meteo > 1800 || !D.meteo.n_days) ? 3 : 1;
+      }
+      else if (h[i].action == HIT_VIEW_GIORNO) { vista_tocco = VIEW_GIORNO; es = 2; }
+      else if (h[i].action == HIT_VIEW_POI) { vista_tocco = VIEW_POI; pagina_poi = 0; es = 2; }
+      else if (h[i].action == HIT_PAG_GIU || h[i].action == HIT_PAG_SU) { pagina_poi = kd_render_page_now(NULL) + (h[i].action == HIT_PAG_GIU ? 1 : -1); if (pagina_poi < 0) pagina_poi = 0; es = 2; }
+      else if (h[i].action == HIT_REFRESH) { es = 3; pulizia = true; }
+      break;
+    }
+    if (es == 2) disegna(false);
+  }
+  return es;
+}
+static void avviso(const char *testo) {
+  kd_model m;
+  memset(&m, 0, sizeof m);
+  m.today = data_locale(time(NULL), NULL);
+  m.battery = pl_battery();
+  snprintf(m.message, sizeof m.message, "%s", testo);
+  if (!kd_render(&m, &C, px)) pl_show(px, true);
+  ho_mostrato = false;
+}
+/* Avvio riuscito = almeno un disegno sullo schermo e 60 s di vita: azzera il contatore di boot.sh */
+static void segno_vita(void) {
+  if (sano || !ho_mostrato || pl_mono() - nato < 60) return;
+  sano = true;
+  { char b[512]; if (!unlink(pl_path(b, sizeof b, F_PROVA))) pl_log("versione %s (%d) confermata", KDASH_NOME, KDASH_VERS); }
+  /* a disco pieno il file temporaneo non si crea, ma riscrivere quello che c'e' gia' funziona */
+  if (pl_write_atomic(F_TENT, "0\n", 2) && pl_put(F_TENT, "0\n")) pl_log("non riesco ad azzerare il contatore degli avvii");
+  sync();
+}
+static bool di_notte(int ora) {
+  if (C.night_from == C.night_to) return false;
+  return C.night_from < C.night_to ? ora >= C.night_from && ora < C.night_to : ora >= C.night_from || ora < C.night_to;
+}
+static int spegni(bool scarica) {
+  figlio_ferma();
+  pl_log(scarica ? "batteria scarica: mi spengo" : "spegnimento chiesto col tasto");
+  pl_light(0);
+  if (scarica) avviso("Batteria scarica\nCollegami al caricatore, poi premi il tasto accensione");
+  else {                                 /* giorno grande, bianco su nero: resta li' senza consumare */
+    kd_config c = C;
+    c.view = VIEW_SPENTO;
+    modello(&M, tutti);
+    if (!kd_render(&M, &c, px)) pl_show(px, 2);
+  }
+  /* Il contatore non si tocca apposta: acceso e spento 3 volte di fila entro un minuto = torna il Kobo normale
+     (unica via d'uscita senza aprire il dispositivo, perche' con la dashboard il disco USB non c'e'). */
+  sync();
+  char *a[] = { "poweroff", NULL };
+  pl_run(a, 20);
+  return 10;
+}
+
+static int ciclo(void) {
+  int64_t prossimo = 0, bassa = 0;
+  bool subito = false;
+  int schermo_ko = 0;
+  char pr[512];
+  static const int ATTESE[] = { 5, 10, 20 };
+  int64_t invio = 0;                     /* quando mandare le spunte; 0 = niente in attesa */
+  pl_light(0);
+  int spia = -1;
+  int tasti = pl_keys_open();
+  if (coda_attesa(&S)) invio = pl_mono();
+  if (coda_incerte(&S)) subito = true;
+  pl_log("versione %s (%d), avvio: %d ingressi, cache %s, spunte da inviare %d", KDASH_NOME, KDASH_VERS, tasti, D.agg ? "presente" : "vuota", coda_attesa(&S));
+  for (;;) {
+    alarm(1800);                         /* se qualcosa si blocca il kernel ci chiude e run.sh riparte */
+    if (figlio_leggi()) {
+      int min = falliti > 0 && falliti <= 3 && ATTESE[falliti - 1] < C.every_min ? ATTESE[falliti - 1] : C.every_min;
+      if (FI.tutto && pulizia) ho_mostrato = false;     /* chiesto col tasto: ridisegna pulendo anche se non c'e' niente di nuovo */
+      if (FI.tutto) prossimo = pl_mono() + (int64_t) min * 60;
+      if (!FI.tutto && FI.e == ES_OK && coda_incerte(&S)) subito = true;
+      if (!coda_attesa(&S)) invio = 0;
+      else if (FI.e != ES_OK) invio = pl_mono() + (int64_t) min * 60;
+      else if (invio <= pl_mono()) invio = pl_mono() + 6;
+      if (FI.tutto) riaperta = false;
+      else if (riaperta || (FI.e == ES_OK && ultimo > ES_OK)) { subito = true; riaperta = false; }   /* la rete e' tornata, o c'e' da rileggere */
+      if (!FI.tutto && FI.e != ES_OK && coda_incerte(&S) && prossimo > pl_mono() + (int64_t) min * 60) prossimo = pl_mono() + (int64_t) min * 60;
+    }
+    bool torna = vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || vista_tocco == VIEW_ORARIO || vista_tocco == VIEW_LUCE;
+    if (torna && pl_mono() - ultimo_tocco >= POI_RESTA) { vista_tocco = -1; torna = false; }     /* la lista si richiude da sola */
+    if (parziali > 12 && pl_mono() - ultimo_tocco >= 30) ho_mostrato = false;   /* toglie l'alone con un ridisegno completo */
+    if (disegna(ho_mostrato && pl_mono() - ultimo_tocco < 5)) {
+      if (++schermo_ko >= 5) { pl_log("lo schermo non risponde"); return 3; }
+      if (pl_wait(3) == TASTO_LUNGO) return spegni(false);
+      continue;
+    }
+    schermo_ko = 0;
+    segno_vita();
+    int cc = pl_in_carica();             /* spia: accesa fissa in carica, altrimenti spenta */
+    if (cc != spia) { spia = cc; pl_led(cc); }
+    int bat = pl_battery();              /* quasi scarica e non in carica per 20 s: spegnersi bene, non di colpo mentre si scrive */
+    if (bat < 0 || bat > 3 || pl_in_carica()) bassa = 0;
+    else if (!bassa) bassa = pl_mono();
+    else if (pl_mono() - bassa >= 20) return spegni(true);
+    time_t t = time(NULL);
+    int ora = 0;
+    data_locale(t, &ora);
+    bool notte = ora_ok(t) && di_notte(ora) && ultimo != ES_MAI;
+    if (cfg_rc && (subito || pl_mono() >= prossimo)) {
+      carica_config();
+      if (cfg_rc) { prossimo = pl_mono() + 600; subito = false; }
+    }
+    if (FI.pid <= 0 && pl_mono() - ultimo_tocco > 30 && !access(pl_path(pr, sizeof pr, NUOVO "/pronto"), F_OK)) {
+      pl_log("passo alla versione nuova");
+      pl_light(0);
+      return 11;                         /* run.sh la installa e riparte */
+    }
+    if (!cfg_rc && FI.pid <= 0 && !standby) {
+      if (subito || (pl_mono() >= prossimo && !notte)) {
+        if (figlio_parti(true)) {
+          subito = false;
+          if (vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO) disegna(true);     /* tasto aggiorna nero mentre scarica */
+        } else prossimo = pl_mono() + 60;
+      } else if (invio && pl_mono() >= invio) { if (!figlio_parti(false)) invio = pl_mono() + 60; }
+    }
+    int64_t s = FI.pid > 0 || standby ? 300 : prossimo - pl_mono();
+    struct tm tm;
+    if (s < 1 || s > 300) s = 300;       /* giro leggero: cambio di giorno, fine della notte, batteria */
+    if (FI.pid <= 0 && !standby && invio && invio - pl_mono() < s) s = invio - pl_mono();
+    if (parziali > 12 && s > 31) s = 31;
+    if (bassa && s > 21) s = 21;
+    if (torna && s > POI_RESTA - (pl_mono() - ultimo_tocco)) s = POI_RESTA - (pl_mono() - ultimo_tocco);
+    if (localtime_r(&t, &tm)) { int m = 86401 - (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec); if (m < s) s = m; }
+    if (!sano && s > 61 - (pl_mono() - nato)) s = 61 - (pl_mono() - nato);
+    if (s < 1) s = 1;
+    if (pl_keys_n() < tasti || (!tasti && !pl_fake())) { pl_log("ingressi persi: li riapro"); int nt = pl_keys_open(); if (nt > tasti) tasti = nt; }
+    int k = pl_wait((int) s);
+    if (k == TASTO_LUNGO) return spegni(false);
+    if (k == TASTO_BREVE) {
+      if (cfg_rc || M.message[0]) subito = true;                    /* schermata di avviso: riprova */
+      else {
+        in_standby(!standby);
+        if (standby) { esito u = ultimo; int f = falliti; figlio_ferma(); ultimo = u; falliti = f; } else subito = true;   /* fermato da noi: non e' un guasto */
+        vista_tocco = -1;
+        disegna(false);
+      }
+    }
+    int q = tocchi();
+    if (q == 3) { subito = true; in_standby(false); }
+    if (coda_attesa(&S) && (q == 1 || !invio)) invio = pl_mono() + 6;      /* ogni tocco sposta l'invio di 6 s */
+    if (!coda_attesa(&S)) invio = 0;
+  }
+}
+
+/* ---- prove ---- */
+static int autotest(void) {
+  uint8_t k[32];
+  static const uint8_t ieee[4] = { 0xf4, 0x2c, 0x6f, 0xc5 };   /* vettore di prova IEEE 802.11i */
+  if (pl_wpa_psk("password", "IEEE", 4, k) || memcmp(k, ieee, 4)) return 20;
+  kd_config_defaults(&C);
+  if (C.every_min < 5 || C.every_min > 720) return 21;
+  static kd_item v[2];
+  snprintf(v[0].title, sizeof v[0].title, "Prova \xC3\xA0\xC3\xA8\xC3\xAC");
+  v[0].date = v[1].date = 20261226;
+  v[0].cat = CAT_FARE;
+  snprintf(v[1].title, sizeof v[1].title, "Lavoro");
+  v[1].cat = CAT_FOTO;
+  v[1].job = true;
+  strcpy(v[1].time, "23:30");
+  kd_model m = { .items = v, .n = 2, .today = 20261226, .battery = 50 };
+  if (kd_render(&m, &C, px)) return 22;
+  size_t scuri = 0;
+  for (size_t i = 0; i < (size_t) KD_W * KD_H; i++) scuri += px[i] < 128;
+  return scuri > 1000 && scuri < (size_t) KD_W * KD_H * 3 / 4 ? 0 : 23;
+}
+static void spunte_leggi(void) {
+  char b[512];
+  static coda t;
+  FILE *f = fopen(pl_path(b, sizeof b, F_SPUNTE), "rbe");
+  size_t n = f ? fread(&t, 1, sizeof t, f) : 0;
+  if (f) fclose(f);
+  coda_avvio(&S, &t, n);
+}
+int main(int argc, char **argv) {
+  const char *out = NULL;
+  bool st = false, once = false;
+  int sonno = 0;
+  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+  tzset();
+  signal(SIGPIPE, SIG_IGN);
+  umask(022);
+  nato = pl_mono();
+  for (int i = 1; i < argc; i++) {
+    bool piu = i + 1 < argc;
+    if (!strcmp(argv[i], "--selftest")) st = true;
+    else if (!strcmp(argv[i], "--once")) once = true;
+    else if (!strcmp(argv[i], "--out") && piu) out = argv[++i];
+    else if (!strcmp(argv[i], "--fake-root") && piu) pl_root(argv[++i]);
+    else if (!strcmp(argv[i], "--prova-sonno") && piu) sonno = atoi(argv[++i]);
+    else { fprintf(stderr, "uso: kdash [--selftest | --once --out FILE.pgm | --prova-sonno SECONDI] [--fake-root DIR]\n"); return 1; }
+  }
+  px = malloc((size_t) KD_W * KD_H);
+  mostrato = malloc((size_t) KD_W * KD_H);
+  if (!px || !mostrato) return 1;
+  if (st) return autotest();
+  if (sonno) return pl_prova_sonno(sonno) ? 1 : 0;
+  cache_leggi(F_CACHE);
+  spunte_leggi();
+  carica_config();
+  if (!once) return ciclo();
+  if (!cfg_rc) { int p[2]; if (pipe2(p, O_CLOEXEC)) return 1; ultimo = in_rete(p[1], NULL, 0, true); falliti = ultimo != ES_OK; pwd_falliti = ultimo == ES_PASSWORD; }
+  modello(&M, tutti);
+  return kd_render(&M, &C, px) || !out || kd_write_pgm(out, px, KD_W, KD_H) ? 1 : 0;
+}
