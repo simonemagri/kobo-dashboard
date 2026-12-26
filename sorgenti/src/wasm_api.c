@@ -6,7 +6,7 @@
    sim_render(p, len)              legge il JSON e fa la resa completa (fatte in fondo). 0 ok, -1 JSON errato (resta tutto com'era), -2 memoria
    sim_pixels()                    puntatore a sim_width()*sim_height() byte, 0 nero .. 255 bianco
    sim_hits() / sim_hit_count()    zone: 6 int32 ciascuna = x, y, w, h, azione, indice (-1 se non e' una voce)
-   sim_touch(x, y)                 azione sotto il punto: 0 niente, 1 attivita', 2 mese, 3 giorno, 4 aggiorna, 5 poi, 6 pagina avanti, 7 pagina indietro, 8 meteo, 9 orario, 10 luce, 11 mese prima, 12 mese dopo, 13 livello luce (indice 0-10). Non cambia nulla
+   sim_touch(x, y)                 azione sotto il punto: 0 niente, 1 attivita', 2 mese, 3 giorno, 4 aggiorna, 5 poi, 6 pagina avanti, 7 pagina indietro, 8 meteo, 9 orario, 10 luce, 11 mese prima, 12 mese dopo, 13 pomodoro, 14 avvia o ferma, 15 esci dal pomodoro, 16 chiudi riepilogo, 17 apri lavoro (indice), 18 livello luce (indice 0-10). Non cambia nulla
    sim_touch_item()                indice della voce dell'ultimo sim_touch, o -1
    sim_get_done(i) / sim_set_done(i, 0|1)   set_done ridisegna tenendo le righe al loro posto; 0 ok, -1 indice errato
    sim_set_view(v)                 0 giorno 1 lista 2 settimana 3 lavori 4 mese; resa completa
@@ -41,7 +41,7 @@ static kd_config CO;
 static int32_t HI[64 * 6];
 static int nh, last = -1, loaded;
 static const char *const CN[8] = { "", "foto", "video", "appuntamenti", "lavoro", "personale", "scuola", "fare" };
-static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento" };
+static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento", "pomodoro", "lavoro" };
 
 static void str(const cJSON *o, const char *k, char *d, size_t n) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
@@ -86,6 +86,7 @@ API(sim_set_view) int sim_set_view(int v) { if (v < 0 || v >= VIEW_N) return -1;
 API(sim_set_state) int sim_set_state(int standby, int busy, int light, int offline) { MO.standby = standby; MO.busy = busy; MO.light = light; MO.offline = offline; return draw(true); }
 API(sim_month) int sim_month(void) { return kd_render_month_now(); }
 API(sim_set_month) int sim_set_month(int o) { kd_render_month(o); return draw(false); }
+API(sim_set_pomo) int sim_set_pomo(int fase, int min, int tot, int fermo, int fatti) { MO.pomo_fase = fase; MO.pomo_min = min; MO.pomo_tot = tot; MO.pomo_fermo = fermo; MO.pomo_fatti = fatti; return draw(false); }
 API(sim_page) int sim_page(void) { return kd_render_page_now(NULL); }
 API(sim_set_page) int sim_set_page(int p) { kd_render_page(p); return draw(false); }
 API(sim_refresh) int sim_refresh(void) { return draw(false); }
@@ -104,12 +105,15 @@ API(sim_render) int sim_render(const char *p, int len) {
   else for (int i = 0; i < 8; i++) CO.cat_on[i] = i != CAT_PERSONALE;
   str(o, "place", CO.place, sizeof CO.place); if (!CO.place[0]) strcpy(CO.place, "Ferrara");
   MO.items = IT; MO.today = num(o, "today", 0); MO.battery = num(o, "battery", -1); MO.offline = flag(o, "offline", false);
-  MO.standby = flag(o, "standby", false); MO.busy = flag(o, "busy", false); MO.light = num(o, "light", 0); MO.charging = flag(o, "charging", false); str(o, "version", MO.version, sizeof MO.version);
+  MO.standby = flag(o, "standby", false); MO.busy = flag(o, "busy", false); MO.light = num(o, "light", 0); MO.charging = flag(o, "charging", false); str(o, "ora", MO.ora, sizeof MO.ora); str(o, "frase", MO.frase, sizeof MO.frase); MO.aperto = num(o, "aperto", -1);
+  { const cJSON *q = cJSON_GetObjectItemCaseSensitive(o, "riepilogo"); if (cJSON_IsObject(q)) { MO.rie = true; MO.rie_fatte = num(q, "fatte", 0); MO.rie_lavori = num(q, "lavori", 0); MO.rie_pomo = num(q, "pomo", 0); } }
+  str(o, "version", MO.version, sizeof MO.version);
   str(o, "updated", MO.updated, sizeof MO.updated); str(o, "message", MO.message, sizeof MO.message);
   a = cJSON_GetObjectItemCaseSensitive(o, "weather");
   if (cJSON_IsObject(a)) {
     const cJSON *q; MO.weather.code = num(a, "code", 3); MO.weather.rain = num(a, "rain", -1);
     cJSON_ArrayForEach(q, cJSON_GetObjectItemCaseSensitive(a, "days")) if (MO.weather.n_days < 7) MO.weather.days[MO.weather.n_days++] = (kd_day){ num(q, "d", 0), num(q, "max", 0), num(q, "min", 0), num(q, "rain", -1), num(q, "code", 3) };
+    str(a, "alba", MO.weather.alba, sizeof MO.weather.alba); str(a, "tramonto", MO.weather.tramonto, sizeof MO.weather.tramonto);
     MO.weather.valid = true; MO.weather.temp = num(a, "temp", 0); MO.weather.tmax = num(a, "max", 0); MO.weather.tmin = num(a, "min", 0);
     str(a, "text", MO.weather.text, sizeof MO.weather.text); str(a, "place", MO.weather.place, sizeof MO.weather.place);
   }
@@ -129,7 +133,7 @@ API(sim_render) int sim_render(const char *p, int len) {
     str(e, "c", b, sizeof b); t->cat = (kd_cat)cat(b);
     if (cJSON_GetObjectItemCaseSensitive(e, "s")) str(e, "s", t->sort, sizeof t->sort);
     else strcpy(t->sort, t->cat == CAT_SCUOLA ? "07" : t->time);
-    t->job = flag(e, "j", false); str(e, "f", t->phase, sizeof t->phase); str(e, "id", t->id, sizeof t->id);
+    t->job = flag(e, "j", false); str(e, "f", t->phase, sizeof t->phase); str(e, "dove", t->dove, sizeof t->dove); str(e, "paga", t->paga, sizeof t->paga); str(e, "note", t->note, sizeof t->note); str(e, "id", t->id, sizeof t->id);
     t->done = flag(e, "done", false); t->recurring = flag(e, "rec", false);
   }
   cJSON_Delete(o); loaded = 1; last = -1;

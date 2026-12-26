@@ -97,6 +97,48 @@ static void togli_link(char *s) {
   }
   *o = 0;
 }
+/* scheda del lavoro: "Luogo:" o "Dove:", "Compenso:" o "Paga:"; le righe "Kobo:" e "Ora:" si saltano, il resto sono note */
+static void dettagli(const char *d, kd_item *it) {
+  char nota[1024];
+  size_t k = 0;
+  line_value(d, "Luogo:", it->dove, sizeof it->dove);
+  if (!it->dove[0]) line_value(d, "Dove:", it->dove, sizeof it->dove);
+  line_value(d, "Compenso:", it->paga, sizeof it->paga);
+  if (!it->paga[0]) line_value(d, "Paga:", it->paga, sizeof it->paga);
+  static const char *const via[] = {"Luogo:", "Dove:", "Compenso:", "Paga:", "Kobo:", "Ora:"};
+  for (const char *p = d; *p;) {
+    size_t n = strcspn(p, "\r\n");
+    const char *q = p, *e = p + n;
+    while (q < e && (*q == ' ' || *q == '\t')) q++;
+    bool salta = q == e;
+    for (int i = 0; i < 6; i++) if (kd_ieqn(q, via[i], strlen(via[i]))) salta = true;
+    if (!salta && k + 2 < sizeof nota) {
+      if (k) nota[k++] = ' ';
+      size_t m = (size_t)(e - q);
+      if (m > sizeof nota - 1 - k) m = sizeof nota - 1 - k;
+      memcpy(nota + k, q, m); k += m;
+    }
+    p = e + strspn(e, "\r\n");
+  }
+  kd_utf8_clean(it->note, sizeof it->note, nota, k);
+}
+int kd_parse_completate(const char *json, int *cose, int *lavori, char *cursor, size_t cur_len) {
+  if (cursor && cur_len) cursor[0] = 0;
+  cJSON *r = json ? cJSON_Parse(json) : NULL;
+  const cJSON *l = cJSON_GetObjectItemCaseSensitive(r, "items"), *t, *q;
+  if (!cJSON_IsArray(l)) l = cJSON_GetObjectItemCaseSensitive(r, "results");
+  if (!cJSON_IsArray(l)) { cJSON_Delete(r); return -1; }
+  const char *nc = str(r, "next_cursor");
+  if (cursor && strlen(nc) < cur_len) strcpy(cursor, nc);
+  cJSON_ArrayForEach(t, l) {
+    if (!cJSON_IsObject(t)) continue;
+    bool job = false;
+    cJSON_ArrayForEach(q, cJSON_GetObjectItemCaseSensitive(t, "labels")) if (cJSON_IsString(q) && kd_ieq(q->valuestring + (q->valuestring[0] == '@'), "lavoro")) job = true;
+    ++*(job ? lavori : cose);
+  }
+  cJSON_Delete(r);
+  return 0;
+}
 /* Ritorna il numero di elementi (>=0) o -1 se non e' una risposta Todoist valida.
    cfg_json viene scritto SOLO se la pagina contiene "Kobo config": chi legge piu' pagine lo inizializza a "" una volta.
    cursor viene sempre scritto ("" = ultima pagina). section_ctx per ora non serve (NULL ammesso). */
@@ -155,7 +197,7 @@ int kd_parse_todoist(const char *json, const char *section_ctx, kd_item *out, in
     it.recurring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(due, "is_recurring"));
     const char *ds = str(due, "datetime");
     due_date(*ds ? ds : str(due, "date"), &it.date, it.time);
-    if (job) kd_brief(content, desc, it.title, sizeof it.title);
+    if (job) { kd_brief(content, desc, it.title, sizeof it.title); dettagli(desc, &it); }
     else if (it.cat == CAT_SCUOLA) { school_title(title, it.title, sizeof it.title); line_value(desc, "Ora:", it.time, sizeof it.time); }
     else strcpy(it.title, title);
     if (!it.title[0]) strcpy(it.title, "Senza titolo");

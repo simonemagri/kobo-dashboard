@@ -7,7 +7,7 @@
 #define KD_H 1448
 #define KD_MAX_ITEMS 400
 typedef enum { CAT_NONE=0, CAT_FOTO, CAT_VIDEO, CAT_APPUNTAMENTI, CAT_LAVORO, CAT_PERSONALE, CAT_SCUOLA, CAT_FARE } kd_cat;
-typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_N } kd_view;
+typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_POMODORO, VIEW_LAVORO, VIEW_N } kd_view;
 /* UTF-8, sempre terminate da NUL, troncate su confine di carattere */
 typedef struct {
   char title[160];   /* gia' abbreviato con kd_brief() se job */
@@ -19,10 +19,11 @@ typedef struct {
   char id[40];       /* id Todoist, "" se viene da iCloud */
   bool done;         /* spuntata oggi dal Kobo: pallino pieno nero e testo barrato */
   bool recurring;    /* due.is_recurring */
+  char dove[72], paga[24], note[200];   /* solo lavori: righe "Luogo:", "Compenso:" e il resto della descrizione */
   char phase[16];    /* "" | Bozza | Riprese | Montaggio | Consegna | Da pagare */
 } kd_item;
 typedef struct { int date, tmax, tmin, rain, code; } kd_day;      /* rain -1 = ignota; code WMO */
-typedef struct { bool valid; int temp, tmax, tmin, rain; char text[48]; char place[48]; int code; int n_days; kd_day days[7]; } kd_weather;
+typedef struct { bool valid; int temp, tmax, tmin, rain; char text[48]; char place[48]; int code; int n_days; kd_day days[7]; char alba[8], tramonto[8]; } kd_weather;
 #define KD_ORE 8
 typedef struct { int n; char ora[KD_ORE][8]; char m[6][KD_ORE][28]; } kd_orario;   /* lunedi'-sabato; "" = niente lezione */
 typedef struct {
@@ -47,6 +48,15 @@ typedef struct {
   bool standby;                /* collegamenti sospesi col tasto */
   bool busy;                   /* sta scaricando: il tasto aggiorna diventa nero */
   bool charging;               /* caricatore collegato: presa accanto alla batteria */
+  int pomo_fase;               /* 0 da iniziare, 1 studio, 2 pausa */
+  int pomo_min, pomo_tot;      /* minuti che mancano (per eccesso) e durata della fase */
+  bool pomo_fermo;             /* messo in pausa a mano */
+  int pomo_fatti;              /* completati oggi */
+  char ora[8];                 /* orologio nella card della data, "" = niente */
+  char frase[200];             /* sotto la data da spento */
+  int aperto;                  /* VIEW_LAVORO: indice in items */
+  bool rie;                    /* riepilogo della domenica da mostrare */
+  int rie_fatte, rie_lavori, rie_pomo;
   char version[12];            /* mostrata nella pagina Luce, "" = niente */
   int light;                   /* luce 0-10 */
   char message[160];           /* se non vuoto: schermata di avviso a tutto schermo */
@@ -55,7 +65,7 @@ typedef struct {
 int kd_render(const kd_model *m, const kd_config *c, uint8_t *px);
 #define KD_FOOTER_Y 1392       /* da qui in giu' solo piede: ora aggiornamento e batteria */
 /* zone toccabili dell'ultima kd_render: ritorna quante ne ha scritte. item = indice in m->items, o -1 */
-typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_LUCE /* item = livello 0-10 */ } kd_action;
+typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_VIEW_POMODORO, HIT_POMO_VIA, HIT_POMO_FINE, HIT_RIEPILOGO, HIT_LAVORO /* item = quale */, HIT_LUCE /* item = livello 0-10 */ } kd_action;
 typedef struct { int x, y, w, h; kd_action action; int item; } kd_hit;
 int kd_hits(kd_hit *out, int max);
 int kd_write_pgm(const char *path, const uint8_t *px, int w, int h);
@@ -67,6 +77,7 @@ int  kd_config_apply_json(kd_config *c, const char *json);        /* valida tutt
 int  kd_parse_todoist(const char *json, const char *section_ctx, kd_item *out, int max, char *cfg_json, size_t cfg_len, char *cursor, size_t cur_len);
 int  kd_parse_orario(const char *testo, kd_orario *o); /* "Ore: 8:10, 9:10" e "Lun: Inglese, -, ..."; quante ore, 0 = niente di valido (o intatto) */
 extern kd_orario kd_orario_letto;                                 /* dall'attivita' "Kobo orario"; n = 0 se non c'era */
+int  kd_parse_completate(const char *json, int *cose, int *lavori, char *cursor, size_t cur_len);  /* somma a *cose e *lavori; <0 = risposta non valida */
 int  kd_parse_weather(const char *json, kd_weather *w);
 int  kd_parse_ics(const char *ics, kd_cat cat, int from, int to, kd_item *out, int max); /* RRULE semplici, EXDATE, TZID, UTC */
 void kd_brief(const char *title, const char *description, char *out, size_t len);

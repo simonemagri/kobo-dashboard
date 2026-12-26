@@ -32,7 +32,8 @@ ICONS = [('', ''),
  ('neve', 'M9 19.500a5.800 5.800 0 0 1-.7-11.500A8.200 8.200 0 0 1 24 8.600A5.500 5.500 0 0 1 23.600 19.500zM7.50 25.50a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM14.00 28.00a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM20.50 25.50a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z'),
  ('nebbia', 'M4 7h24v3H4zM7 13.500h21v3H7zM4 20h20v3H4zM8 26.500h18v3H8z'),
  ('temporale', 'M9 19.500a5.800 5.800 0 0 1-.7-11.500A8.200 8.200 0 0 1 24 8.600A5.500 5.500 0 0 1 23.600 19.500zM16.500 21l-6 6h4l-2 5 8-7h-4.300l2.300-4z'),
- ('presa', 'M10 2h3.200v7h-3.200zM18.800 2h3.200v7h-3.200zM7 10.500h18v5a9 9 0 0 1-7.400 8.850V30h-3.200v-5.650A9 9 0 0 1 7 15.500z')]
+ ('presa', 'M10 2h3.200v7h-3.200zM18.800 2h3.200v7h-3.200zM7 10.500h18v5a9 9 0 0 1-7.400 8.850V30h-3.200v-5.650A9 9 0 0 1 7 15.500z'),
+ ('pomodoro', 'M16 10.200C13.500 8 3.500 7.800 3.500 18.500 3.500 25.500 9 30 16 30S28.500 25.500 28.500 18.500C28.500 7.800 18.500 8 16 10.200zM14.300 8.300C12.500 4.800 9 4 7 5.200 9 5.600 10.300 6.600 11.300 7.900zM17.700 8.300C19.500 4.800 23 4 25 5.200 23 5.600 21.700 6.600 20.700 7.900zM14.900 2h2.300v5.800h-2.300z')]
 
 def kern_rows(f, order):
     """Applica come HarfBuzz tutte le tabelle PairPos della funzione 'kern', sommandole."""
@@ -102,7 +103,7 @@ for n, p in ICONS:
         k = {'moveTo': 0, 'lineTo': 1, 'curveTo': 2, 'closePath': 3, 'endPath': 3}[op]
         v += [str(k)] + [f'{round(x, 4)}f' if x != int(x) else f'{int(x)}' for q in a for x in q]
     ic.append(f'static const float ic_{n or "none"}[]={{{",".join(v + ["4"])}}};')
-ic.append('const float *const kd_icons[17]={' + ','.join('ic_' + (n or 'none') for n, _ in ICONS) + '};')
+ic.append('const float *const kd_icons[18]={' + ','.join('ic_' + (n or 'none') for n, _ in ICONS) + '};')
 open(os.path.join(A, 'icons.c'), 'w').write('\n'.join(ic) + '\n')
 open(os.path.join(A, 'assets.h'), 'w').write('''/* GENERATO da tools/gen_assets.py */
 #ifndef KD_ASSETS_H
@@ -110,7 +111,7 @@ open(os.path.join(A, 'assets.h'), 'w').write('''/* GENERATO da tools/gen_assets.
 typedef struct { const unsigned char *ttf; int len, nglyph; const unsigned char *rc, *cc; const short *km; int ncol; } kd_font_asset;
 /* 0-3 Display 500,600,700,800 ; 4-6 Text 500,600,700 */
 extern const kd_font_asset kd_fonts[7];
-extern const float *const kd_icons[17]; /* indice = kd_cat */
+extern const float *const kd_icons[18]; /* indice = kd_cat */
 #endif
 ''')
 print('totale byte', tot)

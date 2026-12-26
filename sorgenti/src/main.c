@@ -3,6 +3,7 @@
 #include "platform.h"
 #include "coda.h"
 #include "render_ext.h"
+#include "frasi.h"
 #include "versione.h"
 #include "mbedtls/sha256.h"
 #include "textutil.h"
@@ -23,6 +24,7 @@
 #define F_CACHE PL_DIR "/dati.bin"
 #define F_SPUNTE PL_DIR "/spunte.bin"
 #define F_TENT PL_DIR "/tentativi"
+#define F_CONTI PL_DIR "/conti.bin"       /* pomodori e riepilogo gia' visto */
 #define F_ORARIO PL_DIR "/orario.txt"
 #define F_PROVA PL_DIR "/in_prova"         /* versione appena installata, non ancora vissuta 60 s (vedi run.sh) */
 #define F_RIFIUTATA PL_DIR "/rifiutata"    /* numero dell'ultima versione tolta perche' non funzionava */
@@ -41,6 +43,7 @@ typedef struct {
   kd_weather meteo;
   char cfg_json[2048];
   kd_orario orario;
+  int32_t rie_data, rie_cose, rie_lavori;   /* riepilogo: lunedi' della settimana contata, cose e lavori completati su Todoist */
   kd_item v[NSRC][KD_MAX_ITEMS];
   uint32_t crc;
 } dati;
@@ -54,6 +57,14 @@ static coda S;                         /* spunte: le scrive solo il processo pri
 static kd_item tutti[KD_MAX_ITEMS + FATTE_MAX];
 static kd_model M;                     /* modello dell'ultimo disegno: gli indici di kd_hits si riferiscono a questo */
 static int vista_tocco = -1, giorno_vista;
+static char aperto[40];                /* id del lavoro aperto nella sua scheda */
+static int prima_del_lavoro = VIEW_GIORNO;
+static bool agg_subito;                /* aggiorna premuto: la versione nuova si installa senza aspettare */
+/* pomodoro: 25 minuti di studio e 5 di pausa, a ripetizione */
+static struct { int fase; bool fermo; int64_t fine, resta; int mostrati; } P;
+static struct { char magia[4]; int32_t giorno, oggi, lunedi, settimana, rie_visto; uint32_t crc; } K;
+static int minuto = 60;                 /* secondi; piu' corto solo nelle prove */
+#define POMO_S(f) (((f) == 2 ? 5 : 25) * minuto)
 static int mese;                       /* mese del calendario, 0 = in corso */
 static int pagina_poi;                 /* pagina della lista "Poi" */
 static bool standby;                  /* collegamenti sospesi col tasto; non si ricorda allo spegnimento */
@@ -188,7 +199,7 @@ static bool scarica_meteo(void) {
   char u[400];
   kd_resp r;
   snprintf(u, sizeof u, "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code"
-           "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=Europe%%2FRome&forecast_days=7", C.lat, C.lon);
+           "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunrise,sunset&timezone=Europe%%2FRome&forecast_days=7", C.lat, C.lon);
   kd_weather w = { 0 };
   bool ok = !prendi("meteo", u, NULL, &r, 20, 65536) && r.status == 200 && r.body && !kd_parse_weather(r.body, &w);
   if (!ok) pl_log("meteo: codice %d %s", r.status, r.err);
@@ -218,6 +229,51 @@ static void scarica_ics(int oggi) {
   }
 }
 static int data_locale(time_t t, int *ora);
+/* lunedi' della settimana di oggi (AAAAMMGG); inizio = la sua mezzanotte locale */
+static int lunedi_di(time_t t, time_t *inizio) {
+  struct tm tm;
+  if (!localtime_r(&t, &tm)) return 0;
+  tm.tm_mday -= (tm.tm_wday + 6) % 7; tm.tm_hour = tm.tm_min = tm.tm_sec = 0; tm.tm_isdst = -1;
+  time_t i = mktime(&tm);
+  if (inizio) *inizio = i;
+  return data_locale(i, NULL);
+}
+static void conti_salva(void) { memcpy(K.magia, "KDP1", 4); K.crc = crc32_(&K, offsetof(__typeof__(K), crc)); if (pl_write_atomic(F_CONTI, &K, sizeof K)) pl_log("conti: scrittura fallita"); }
+static void conti_leggi(void) {
+  char b[512];
+  __typeof__(K) t;
+  FILE *f = fopen(pl_path(b, sizeof b, F_CONTI), "rbe");
+  if (f && fread(&t, 1, sizeof t, f) == sizeof t && !memcmp(t.magia, "KDP1", 4) && t.crc == crc32_(&t, offsetof(__typeof__(K), crc))) K = t;
+  if (f) fclose(f);
+}
+static void conti_giorno(void) {        /* i conti di ieri e della settimana scorsa si azzerano */
+  time_t t = time(NULL);
+  if (!ora_ok(t)) return;
+  int g = data_locale(t, NULL), l = lunedi_di(t, NULL);
+  if (K.giorno != g) { K.giorno = g; K.oggi = 0; }
+  if (K.lunedi != l) { K.lunedi = l; K.settimana = 0; }
+}
+/* solo la domenica: quante cose risultano completate su Todoist da lunedi'. Se non risponde, il riepilogo aspetta */
+static void scarica_completate(void) {
+  time_t t = time(NULL), da;
+  struct tm tm;
+  if (!localtime_r(&t, &tm) || tm.tm_wday || !ora_ok(t)) return;
+  int l = lunedi_di(t, &da), cose = 0, lav = 0;
+  char a[24], b[24], cur[512] = "", enc[1600], url[2000];
+  gmtime_r(&da, &tm); strftime(a, sizeof a, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  t += 60; gmtime_r(&t, &tm); strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  for (int p = 0; p < 5; p++) {
+    kd_resp r;
+    codifica(enc, sizeof enc, cur);
+    snprintf(url, sizeof url, "https://api.todoist.com/api/v1/tasks/completed/by_completion_date?since=%s&until=%s&limit=200%s%s", a, b, cur[0] ? "&cursor=" : "", enc);
+    bool ok = !prendi("completate", url, C.token, &r, 30, 4u << 20) && r.status == 200 && r.body && !kd_parse_completate(r.body, &cose, &lav, cur, sizeof cur);
+    if (!ok) pl_log("riepilogo: codice %d %s", r.status, r.err);
+    kd_resp_free(&r);
+    if (!ok) return;
+    if (!cur[0]) break;
+  }
+  D.rie_data = l; D.rie_cose = cose; D.rie_lavori = lav;
+}
 static int data_locale(time_t t, int *ora) {
   struct tm tm;
   if (!localtime_r(&t, &tm)) return 0;
@@ -329,6 +385,7 @@ static esito in_rete(int fd, const coda_voce *v, int nv, bool tutto) {
       D.agg = time(NULL);
       carica_config();
     }
+    if (e == ES_OK) scarica_completate();
     if (C.show_meteo) scarica_meteo();
     if (N) scarica_ics(data_locale(time(NULL), NULL));
     cache_scrivi();
@@ -463,6 +520,23 @@ static int modello(kd_model *m, kd_item *tt) {
   m->light = luce;
   strcpy(m->version, KDASH_NOME);
   m->offline = ultimo > ES_OK && ultimo != ES_TOKEN;
+  if (ora_ok(t)) {
+    struct tm q;
+    if (localtime_r(&t, &q)) {
+      strftime(m->ora, sizeof m->ora, "%H:%M", &q);
+      snprintf(m->frase, sizeof m->frase, "%s", kd_frase(q.tm_yday + q.tm_year * 7));
+      conti_giorno();
+      if (!q.tm_wday && D.rie_data && D.rie_data == lunedi_di(t, NULL) && K.rie_visto != m->today) {
+        m->rie = true; m->rie_fatte = D.rie_cose; m->rie_lavori = D.rie_lavori; m->rie_pomo = K.settimana;
+        for (int i = 0; i < D.n[0]; i++) if (D.v[0][i].job && D.v[0][i].date >= D.rie_data && D.v[0][i].date <= m->today) m->rie_lavori++;
+      }
+    }
+  }
+  m->aperto = -1;
+  for (int i = 0; aperto[0] && i < n; i++) if (!strcmp(tt[i].id, aperto)) m->aperto = i;
+  int64_t rs = !P.fase ? POMO_S(1) : P.fermo ? P.resta : P.fine - pl_mono();
+  m->pomo_fase = P.fase; m->pomo_fermo = P.fermo; m->pomo_tot = POMO_S(P.fase) / minuto; m->pomo_fatti = K.oggi;
+  m->pomo_min = rs <= 0 ? 0 : (int) ((rs + minuto - 1) / minuto);
   messaggio(m->message, sizeof m->message);
   if (!m->today && !m->message[0] && ultimo == ES_MAI) snprintf(m->message, sizeof m->message, "Un attimo\nMi collego al Wi-Fi per sapere che ore sono");
   return m->today;
@@ -470,7 +544,7 @@ static int modello(kd_model *m, kd_item *tt) {
 /* 0 fatto o niente da fare, -1 schermo non aggiornato. tocco = dopo una spunta: righe ferme e solo il riquadro cambiato. */
 static int disegna(bool tocco) {
   int oggi = modello(&M, tutti);
-  if (oggi != giorno_vista) { giorno_vista = oggi; vista_tocco = -1; }
+  if (oggi != giorno_vista) { giorno_vista = oggi; if (vista_tocco != VIEW_POMODORO) vista_tocco = -1; }
   kd_render_page(pagina_poi);
   kd_render_month(mese);
   kd_config c = C;
@@ -481,6 +555,23 @@ static int disegna(bool tocco) {
   if (kd_render(&M, &c, px)) { pl_log("disegno fallito"); return -1; }
   size_t sopra = (size_t) KD_FOOTER_Y * KD_W, tot = (size_t) KD_H * KD_W;
   bool diverso = !ho_mostrato || memcmp(px, mostrato, sopra), pieno = !ho_mostrato || oggi != giorno_pieno || (diverso && !tocco);
+  /* cambi piccoli e regolari: senza lampeggio, e un ridisegno completo ogni tanto per le ombre */
+  static int leggeri, fase_su = -1;
+  bool leggero = false;
+  if (diverso && ho_mostrato && oggi == giorno_pieno && !tocco) {
+    if (c.view == VIEW_POMODORO) leggero = fase_su == P.fase * 2 + P.fermo && leggeri < 5;
+    else if (c.view == VIEW_GIORNO && leggeri < 60) {      /* e' cambiato solo l'orologio? */
+      int xa = 44 + (C.show_meteo ? 480 : 984) - 190, xb = xa + 160;
+      leggero = true;
+      for (int y = 0; leggero && y < KD_FOOTER_Y; y++) {
+        const uint8_t *a = px + (size_t) y * KD_W, *b = mostrato + (size_t) y * KD_W;
+        if (y < 80 || y > 126) leggero = !memcmp(a, b, KD_W);
+        else leggero = !memcmp(a, b, (size_t) xa) && !memcmp(a + xb, b + xb, (size_t) (KD_W - xb));
+      }
+    }
+    if (leggero) pieno = false;
+  }
+  fase_su = P.fase * 2 + P.fermo;
   if (pieno && fermo) {
     fermo = false;
     kd_render_keep_order(false);
@@ -504,7 +595,7 @@ static int disegna(bool tocco) {
     if (y1 >= KD_FOOTER_Y) y1 = KD_FOOTER_Y - 1;
     if (pl_show_rect(px, x0, y0, x1 - x0 + 1, y1 - y0 + 1)) return -1;
     memcpy(mostrato, px, sopra);
-    parziali++;
+    if (leggero) leggeri++; else parziali++;
     if (dati_nuovi) pl_tocchi_scarta();
     dati_nuovi = false;
   }
@@ -516,7 +607,7 @@ static int disegna(bool tocco) {
   if (pl_show(px, pieno ? pulizia ? 2 : 1 : 0)) return -1;
   if (pieno) { pulizia = false; if (vista_su != (int) c.view) { vista_su = (int) c.view; da = pl_mono(); } }
   memcpy(mostrato, px, tot);
-  if (pieno) { giorno_pieno = oggi; parziali = 0; dati_nuovi = false; pl_tocchi_scarta(); }   /* tocchi fatti sulle righe di prima */
+  if (pieno) { leggeri = 0; giorno_pieno = oggi; parziali = 0; dati_nuovi = false; pl_tocchi_scarta(); }   /* tocchi fatti sulle righe di prima */
   ho_mostrato = true;
   return 0;
 }
@@ -525,7 +616,7 @@ static int tocchi(void) {
   int x, y, es = 0;
   while (pl_tocco(&x, &y)) {
     ultimo_tocco = pl_mono();
-    if (M.message[0]) { es = 3; continue; }                       /* schermata di avviso: toccare = riprova */
+    if (M.message[0] && vista_tocco != VIEW_POMODORO) { es = 3; continue; }                       /* schermata di avviso: toccare = riprova */
     kd_hit h[64];
     int n = kd_hits(h, 64);
     for (int i = 0; i < n; i++) {
@@ -554,9 +645,24 @@ static int tocchi(void) {
         es = !standby && (time(NULL) - D.agg_meteo > 1800 || !D.meteo.n_days) ? 3 : 1;
       }
       else if (h[i].action == HIT_VIEW_GIORNO) { vista_tocco = VIEW_GIORNO; es = 2; }
+      else if (h[i].action == HIT_LAVORO && h[i].item >= 0 && h[i].item < M.n) {
+        if (es == 2) break;
+        snprintf(aperto, sizeof aperto, "%s", tutti[h[i].item].id);
+        prima_del_lavoro = vista_tocco < 0 ? (int) C.view : vista_tocco; vista_tocco = VIEW_LAVORO; es = 2;
+      }
+      else if (h[i].action == HIT_VIEW_POI && vista_tocco == VIEW_LAVORO) { vista_tocco = prima_del_lavoro; es = 2; }
+      else if (h[i].action == HIT_RIEPILOGO) { K.rie_visto = M.today; conti_salva(); es = 2; }
+      else if (h[i].action == HIT_VIEW_POMODORO) { vista_tocco = VIEW_POMODORO; es = 2; }
+      else if (h[i].action == HIT_POMO_VIA) {
+        if (!P.fase) { P.fase = 1; P.fermo = false; P.fine = pl_mono() + POMO_S(1); }
+        else if (P.fermo) { P.fermo = false; P.fine = pl_mono() + P.resta; }
+        else { P.fermo = true; P.resta = P.fine - pl_mono(); if (P.resta < 1) P.resta = 1; }
+        es = 2;
+      }
+      else if (h[i].action == HIT_POMO_FINE) { memset(&P, 0, sizeof P); vista_tocco = VIEW_POI; pagina_poi = 0; es = 2; }
       else if (h[i].action == HIT_VIEW_POI) { vista_tocco = VIEW_POI; pagina_poi = 0; es = 2; }
       else if (h[i].action == HIT_PAG_GIU || h[i].action == HIT_PAG_SU) { pagina_poi = kd_render_page_now(NULL) + (h[i].action == HIT_PAG_GIU ? 1 : -1); if (pagina_poi < 0) pagina_poi = 0; es = 2; }
-      else if (h[i].action == HIT_REFRESH) { es = 3; pulizia = true; }
+      else if (h[i].action == HIT_REFRESH) { es = 3; pulizia = true; agg_subito = true; }
       break;
     }
     if (es == 2) disegna(false);
@@ -631,7 +737,12 @@ static int ciclo(void) {
       else if (riaperta || (FI.e == ES_OK && ultimo > ES_OK)) { subito = true; riaperta = false; }   /* la rete e' tornata, o c'e' da rileggere */
       if (!FI.tutto && FI.e != ES_OK && coda_incerte(&S) && prossimo > pl_mono() + (int64_t) min * 60) prossimo = pl_mono() + (int64_t) min * 60;
     }
-    bool torna = vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || vista_tocco == VIEW_ORARIO || vista_tocco == VIEW_LUCE;
+    bool torna = vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || vista_tocco == VIEW_ORARIO || vista_tocco == VIEW_LUCE || vista_tocco == VIEW_LAVORO || (vista_tocco == VIEW_POMODORO && !P.fase);
+    if (P.fase && !P.fermo && pl_mono() >= P.fine) {                                              /* fine di una fase: si passa all'altra */
+      if (P.fase == 1) { conti_giorno(); K.oggi++; K.settimana++; conti_salva(); }
+      P.fase = P.fase == 1 ? 2 : 1;
+      P.fine = pl_mono() + POMO_S(P.fase);
+    }
     if (torna && pl_mono() - ultimo_tocco >= POI_RESTA) { vista_tocco = -1; torna = false; }     /* la lista si richiude da sola */
     if (parziali > 12 && pl_mono() - ultimo_tocco >= 30) ho_mostrato = false;   /* toglie l'alone con un ridisegno completo */
     if (disegna(ho_mostrato && pl_mono() - ultimo_tocco < 5)) {
@@ -655,7 +766,8 @@ static int ciclo(void) {
       carica_config();
       if (cfg_rc) { prossimo = pl_mono() + 600; subito = false; }
     }
-    if (FI.pid <= 0 && pl_mono() - ultimo_tocco > 30 && !access(pl_path(pr, sizeof pr, NUOVO "/pronto"), F_OK)) {
+    if (FI.pid <= 0 && !P.fase && !coda_attesa(&S) && (agg_subito || pl_mono() - ultimo_tocco > 30) && !access(pl_path(pr, sizeof pr, NUOVO "/pronto"), F_OK)) {
+      avviso("Aggiornamento in corso\nRiparto da solo tra poco, non spegnermi");
       pl_log("passo alla versione nuova");
       pl_light(0);
       return 11;                         /* run.sh la installa e riparte */
@@ -668,6 +780,7 @@ static int ciclo(void) {
         } else prossimo = pl_mono() + 60;
       } else if (invio && pl_mono() >= invio) { if (!figlio_parti(false)) invio = pl_mono() + 60; }
     }
+    if (FI.pid <= 0 && !subito) agg_subito = false;
     int64_t s = FI.pid > 0 || standby ? 300 : prossimo - pl_mono();
     struct tm tm;
     if (s < 1 || s > 300) s = 300;       /* giro leggero: cambio di giorno, fine della notte, batteria */
@@ -675,6 +788,9 @@ static int ciclo(void) {
     if (parziali > 12 && s > 31) s = 31;
     if (bassa && s > 21) s = 21;
     if (torna && s > POI_RESTA - (pl_mono() - ultimo_tocco)) s = POI_RESTA - (pl_mono() - ultimo_tocco);
+    if (localtime_r(&t, &tm) && !standby && ora_ok(t) && (vista_tocco >= 0 ? vista_tocco : (int) C.view) == VIEW_GIORNO && s > 61 - tm.tm_sec) s = 61 - tm.tm_sec;   /* orologio */
+    if (P.fase && !P.fermo && vista_tocco == VIEW_POMODORO) { int64_t q = (P.fine - pl_mono() - 1) % minuto + 1; if (s > q) s = q; }
+    else if (P.fase && !P.fermo && s > P.fine - pl_mono()) s = P.fine - pl_mono();
     if (localtime_r(&t, &tm)) { int m = 86401 - (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec); if (m < s) s = m; }
     if (!sano && s > 61 - (pl_mono() - nato)) s = 61 - (pl_mono() - nato);
     if (s < 1) s = 1;
@@ -685,6 +801,7 @@ static int ciclo(void) {
       if (cfg_rc || M.message[0]) subito = true;                    /* schermata di avviso: riprova */
       else {
         in_standby(!standby);
+        if (standby) memset(&P, 0, sizeof P);
         if (standby) { esito u = ultimo; int f = falliti; figlio_ferma(); ultimo = u; falliti = f; } else subito = true;   /* fermato da noi: non e' un guasto */
         vista_tocco = -1;
         disegna(false);
@@ -749,7 +866,9 @@ int main(int argc, char **argv) {
   if (!px || !mostrato) return 1;
   if (st) return autotest();
   if (sonno) return pl_prova_sonno(sonno) ? 1 : 0;
+  if (pl_fake() && getenv("KDASH_MINUTO") && atoi(getenv("KDASH_MINUTO")) > 0) minuto = atoi(getenv("KDASH_MINUTO"));
   cache_leggi(F_CACHE);
+  conti_leggi();
   spunte_leggi();
   carica_config();
   if (!once) return ciclo();

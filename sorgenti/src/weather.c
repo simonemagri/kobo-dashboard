@@ -65,6 +65,12 @@ int kd_parse_weather(const char *json, kd_weather *w) {
     t.valid = true;
     t.code = (int)code->valuedouble;
     t.n_days = 0;
+    t.alba[0] = t.tramonto[0] = 0;
+    for (int j = 0; j < 2; j++) {                        /* "2026-12-27T07:49" -> "7:49" */
+      const cJSON *q = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(day, j ? "sunset" : "sunrise"), i);
+      const char *s = cJSON_IsString(q) ? strchr(q->valuestring, 'T') : NULL;
+      if (s && strlen(s) >= 6 && kd_parse_uint(s + 1, 2) >= 0 && s[3] == ':' && kd_parse_uint(s + 4, 2) >= 0) { char *o = j ? t.tramonto : t.alba; s += s[1] == '0' ? 2 : 1; size_t l = strcspn(s, ":") + 3; memcpy(o, s, l); o[l] = 0; }
+    }
     const cJSON *W = cJSON_GetObjectItemCaseSensitive(day, "weather_code"), *A = cJSON_GetObjectItemCaseSensitive(day, "temperature_2m_max"),
       *B = cJSON_GetObjectItemCaseSensitive(day, "temperature_2m_min"), *P = cJSON_GetObjectItemCaseSensitive(day, "precipitation_probability_max");
     for (int j = i; t.n_days < 7 && (d = cJSON_GetArrayItem(days, j)); j++) {      /* settimana: si ferma al primo giorno incompleto */

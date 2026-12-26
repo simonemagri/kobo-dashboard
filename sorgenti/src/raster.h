@@ -21,7 +21,7 @@ void kr_close(void);
 void kr_fill(int gray, bool evenodd);
 void kr_rect(double x, double y, double w, double h, int gray);
 void kr_circle(double x, double y, double r, int gray);
-enum { IC_AGGIORNA = 8, IC_LUCE, IC_ORARIO, IC_NUVOLA, IC_PIOGGIA, IC_NEVE, IC_NEBBIA, IC_TEMPORALE, IC_PRESA, IC_N };   /* 1..7 = kd_cat */
+enum { IC_AGGIORNA = 8, IC_LUCE, IC_ORARIO, IC_NUVOLA, IC_PIOGGIA, IC_NEVE, IC_NEBBIA, IC_TEMPORALE, IC_PRESA, IC_POMODORO, IC_N };   /* 1..7 = kd_cat */
 void kr_icon(int cat, double x, double y, double size, int gray);
 
 /* testo: weight 500..800, size in px; da 56 px in su Red Hat Display, sotto Red Hat Text */

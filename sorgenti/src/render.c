@@ -354,6 +354,7 @@ static void giorno(ctx *c) {
   text(g, M + 34, M + 246, 400, 196, 800, 1, 0);
   const char *ms = MM[t / 100 % 100 - 1];
   double av = W - 40 - 34 - width(g, 196, 800) - 4;
+  if (!c->m->standby && c->m->ora[0]) { snprintf(b, sizeof b, "%.*s", (int)sizeof c->m->ora - 1, c->m->ora); right(b, M + W - 40, M + 76, 46, 600, 0); }
   if (c->m->standby) { double sw = width("Standby", 28, 600) + 40; sq(M + W - 32 - sw, M + 34, sw, 52, 26, 0); text("Standby", M + W - 12 - sw, M + 70, sw, 28, 600, 1, 255); }
   right(ms, M + W - 40, M + 246, fit(ms, 38, 26, 500, av), 500, 0x44);
   hit(M, M, M + 290, W, HIT_VIEW_MESE, -1);
@@ -404,8 +405,20 @@ static void giorno(ctx *c) {
     for (int i = 0; i < n; i++) {
       it a = oggi->v[i]; double q = y + 114 + i * 56;
       mini(a, M + 36, q, R - 72, 36);
-      if (a->job && a->id[0]) hit(M, q - 40, q + 16, R, HIT_TASK, (int)(a - c->m->items));
+      if (a->job && a->id[0]) { hit(M, q - 40, q + 16, 150, HIT_TASK, (int)(a - c->m->items)); hit(M + 150, q - 40, q + 16, R - 150, HIT_LAVORO, (int)(a - c->m->items)); }
     }
+    end = y - 24;
+  }
+  if (c->m->rie) {                         /* come una notifica: nera, si toglie toccandola */
+    double y = end - 168; char r[120]; int f = c->m->rie_fatte, l = c->m->rie_lavori, p = c->m->rie_pomo; size_t z;
+    sq(M, y, R, 168, 54, 0);
+    text("Questa settimana", M + 40, y + 58, 700, 32, 600, 1, 0xBB);
+    snprintf(r, sizeof r, "%d %s", f, f == 1 ? "cosa fatta" : "cose fatte");
+    if (l > 0) { z = strlen(r); snprintf(r + z, sizeof r - z, "%s%d %s", p > 0 ? ", " : " e ", l, l == 1 ? "lavoro" : "lavori"); }
+    if (p > 0) { z = strlen(r); snprintf(r + z, sizeof r - z, " e %d %s", p, p == 1 ? "pomodoro" : "pomodori"); }
+    z = strlen(r); snprintf(r + z, sizeof r - z, "%s", f + l + p == 0 ? ". Riposo meritato." : f + l >= 10 ? ". Bravissimo!" : ". Bravo!");
+    text(r, M + 40, y + 122, R - 80, fit(r, 44, 30, 700, R - 80), 700, 1, 255);
+    hit(M, y, y + 168, R, HIT_RIEPILOGO, -1);
     end = y - 24;
   }
   double y = M + 314;
@@ -452,10 +465,11 @@ static void poi_lista(ctx *c) {
   }
   sortv(a);
   for (int i = 0; i < c->n; i++) if (!date(&c->m->items[i])) push(a, &c->m->items[i]);
-  hit(M, 36, 172, 760, HIT_VIEW_GIORNO, -1);
+  hit(M, 36, 172, 660, HIT_VIEW_GIORNO, -1);
   freccia(M + 26, 102, 26, -1, 11, 0);
   bottone(M + R - 92, 58, IC_AGGIORNA, c->m->busy, HIT_REFRESH);
   bottone(M + R - 200, 58, IC_LUCE, c->m->light > 0, HIT_VIEW_LUCE);
+  bottone(M + R - 308, 58, IC_POMODORO, false, HIT_VIEW_POMODORO);
   text("Poi", M + 66, 136, 500, 100, 800, 1, 0);
   card(M, 180, R, 1204, BG);
   pag_n = 1;
@@ -485,7 +499,8 @@ static void poi_lista(ctx *c) {
         double q = y + 44 * c->z;
         if (fare) { if (v->done) ring_done(X + z * .42, q - z * .36, z * .4); else ring(X + z * .42, q - z * .36, z * .4); }
         else kr_icon(icon_of(v), X, q - z * .86, z, 0);
-        if (tocca) hit(M, y, y + riga, R, HIT_TASK, (int)(v - c->m->items));
+        if (tocca) hit(M, y, y + riga, fare ? R : 150, HIT_TASK, (int)(v - c->m->items));
+        if (tocca && !fare) hit(M + 150, y, y + riga, R - 150, HIT_LAVORO, (int)(v - c->m->items));
         if (h[0]) right(h, X + W, q, s2, 500, 0x44);
         text_it(v, X + z * 1.5, q, W - z * 1.5 - hw, z, 500, 2, 0);
       }
@@ -508,7 +523,8 @@ static void meteo_sett(ctx *c) {
   freccia(M + 26, 102, 26, -1, 11, 0);
   snprintf(b, sizeof b, "%.*s", (int)sizeof b - 1, w->valid && w->place[0] ? w->place : c->c->place);
   text(b, M + 66, 136, R - 70, fit(b, 100, 60, 800, R - 80), 800, 1, 0);
-  card(M, 180, R, 300, 0);
+  bool sole = w->valid && w->alba[0] && w->tramonto[0];
+  card(M, 180, R, sole ? 372 : 300, 0);
   if (!w->valid) { text(c->m->busy ? "Sto scaricando il meteo" : "Meteo non disponibile", X, 344, W, 44, 600, 1, 255); return; }
   cielo(w->code, X + 4, 244, 168, 255, 0);
   snprintf(b, sizeof b, "%s%d\xC2\xB0", SG(w->temp)); text(b, X + 226, 372, 360, 170, 700, 1, 255);
@@ -516,13 +532,19 @@ static void meteo_sett(ctx *c) {
   snprintf(b, sizeof b, "min %s%d\xC2\xB0", SG(w->tmin)); right(b, X + W, 344, 38, 500, 0xCC);
   if (w->rain >= 0) { snprintf(b, sizeof b, "pioggia %d%%", w->rain); right(b, X + W, 436, 34, 500, 255); }
   snprintf(b, sizeof b, "%.*s", (int)sizeof b - 1, w->text); text(b, X + 226, 436, 400, 38, 600, 1, 255);
-  card(M, 504, R, 880, BG);
+  if (sole) {
+    kr_rect(X, 468, W, 2, 0x55);
+    snprintf(b, sizeof b, "alba %.*s", (int)sizeof w->alba - 1, w->alba); text(b, X, 524, 400, 38, 600, 1, 255);
+    snprintf(b, sizeof b, "tramonto %.*s", (int)sizeof w->tramonto - 1, w->tramonto); right(b, X + W, 524, 38, 600, 255);
+  }
+  const double S0 = sole ? 576 : 504;
+  card(M, S0, R, LIMIT - S0, BG);
   int n = w->n_days < 0 ? 0 : w->n_days > 7 ? 7 : w->n_days, lo = 99, hi = -99;
-  if (!n) { text(c->m->busy ? "Sto scaricando la settimana" : "Settimana non ancora scaricata", X, 590, W, 40, 500, 1, 0x55); return; }
+  if (!n) { text(c->m->busy ? "Sto scaricando la settimana" : "Settimana non ancora scaricata", X, S0 + 86, W, 40, 500, 1, 0x55); return; }
   for (int i = 0; i < n; i++) { if (CL(w->days[i].tmin) < lo) lo = CL(w->days[i].tmin); if (CL(w->days[i].tmax) > hi) hi = CL(w->days[i].tmax); }
-  double H = 840.0 / 7, u = hi > lo ? 268.0 / (hi - lo) : 0;
+  double H = (LIMIT - S0 - 40) / 7, u = hi > lo ? 268.0 / (hi - lo) : 0;
   for (int i = 0; i < n; i++) {
-    const kd_day *d = &w->days[i]; double y = 524 + i * H, q = y + H / 2 + 14, x0 = X + 508, a, e;
+    const kd_day *d = &w->days[i]; double y = S0 + 20 + i * H, q = y + H / 2 + 14, x0 = X + 508, a, e;
     if (!okdate(d->date)) continue;
     if (d->date == c->t) snprintf(b, sizeof b, "Oggi"); else { char g[16]; d_wd(b, sizeof b, d->date); cap(g, sizeof g, b); strcpy(b, g); }
     text(b, X, q, 170, 40, d->date == c->t ? 700 : 500, 1, 0);
@@ -593,9 +615,74 @@ static void spento(ctx *c) {
   char b[24]; kr_str s; int t = c->t;
   memset(c->px, 0, (size_t)KD_W * KD_H);
   if (!okdate(t)) return;
-  kr_clean(&s, cap(b, sizeof b, GG[wday(t)]), 24); kr_text(s.s, s.n, KD_W / 2.0, 400, 120, 700, KR_CENTER, 255);
-  snprintf(b, sizeof b, "%d", t % 100); kr_clean(&s, b, 8); kr_text(s.s, s.n, KD_W / 2.0, 920, 640, 800, KR_CENTER, 255);
-  kr_clean(&s, MM[t / 100 % 100 - 1], 24); kr_text(s.s, s.n, KD_W / 2.0, 1090, 120, 500, KR_CENTER, 255);
+  bool f = c->m->frase[0] != 0; double k = f ? .78 : 1, y0 = f ? 60 : 0;
+  kr_clean(&s, cap(b, sizeof b, GG[wday(t)]), 24); kr_text(s.s, s.n, KD_W / 2.0, y0 + 400 * k, 120 * k, 700, KR_CENTER, 255);
+  snprintf(b, sizeof b, "%d", t % 100); kr_clean(&s, b, 8); kr_text(s.s, s.n, KD_W / 2.0, y0 + 920 * k, 640 * k, 800, KR_CENTER, 255);
+  kr_clean(&s, MM[t / 100 % 100 - 1], 24); kr_text(s.s, s.n, KD_W / 2.0, y0 + 1090 * k, 120 * k, 500, KR_CENTER, 255);
+  if (f) {
+    lines L; double z = 50;
+    kr_clean(&s, c->m->frase, sizeof c->m->frase); wrap(&L, &s, 800, z, 500, 4, false);
+    for (int i = 0; i < L.n; i++) kr_text(L.l[i].s, L.l[i].n, KD_W / 2.0, 1160 + (3 - L.n) * 18 + i * z * 1.28, z, 500, KR_CENTER, 0xCC);
+  }
+}
+/* ---- pomodoro: studio bianco su nero, pausa nero su bianco, cosi' il cambio si vede da lontano. Ogni minuto cambiano
+   solo il numero e una tacca; a schermo intero ogni 5 minuti */
+static void centro(const char *u, double y, double z, int wt, int col) { kr_str s; kr_clean(&s, u, 64); kr_text(s.s, s.n, KD_W / 2.0, y, z, wt, KR_CENTER, col); }
+static void pomodoro(ctx *c) {
+  const kd_model *m = c->m; int t = c->t, fase = m->pomo_fase; bool pausa = fase == 2; char b[48], g[16];
+  int fg = pausa ? 0 : 255, bg = 255 - fg, mezzo = pausa ? 0x77 : 0x99, tot = m->pomo_tot < 1 ? 25 : m->pomo_tot > 60 ? 60 : m->pomo_tot, n = m->pomo_min < 0 ? 0 : m->pomo_min > 99 ? 99 : m->pomo_min;
+  memset(c->px, bg, (size_t)KD_W * KD_H);
+  if (okdate(t)) { snprintf(b, sizeof b, "%s %d %s", cap(g, sizeof g, GG[wday(t)]), t % 100, MM[t / 100 % 100 - 1]); centro(b, 130, 44, 600, mezzo); }
+  centro(m->pomo_fermo ? "In sospeso" : pausa ? "Pausa" : fase ? "Studio" : "Pomodoro", 340, 84, 700, fg);
+  snprintf(b, sizeof b, "%d", n); centro(b, 760, 500, 800, m->pomo_fermo ? mezzo : fg);
+  centro(n == 1 ? "minuto" : "minuti", 860, 48, 500, mezzo);
+  /* una tacca al minuto: piene quelle che mancano */
+  double pw = tot <= 10 ? 60 : 800.0 / tot, w = pw * .62, x0 = KD_W / 2.0 - (pw * tot - (pw - w)) / 2;
+  for (int i = 0; i < tot; i++) { if (i < n) sq(x0 + i * pw, 940, w, 56, w / 3, fg); else sq(x0 + i * pw, 962, w, 12, 5, mezzo); }
+  if (m->pomo_fatti > 0) {
+    int k = m->pomo_fatti > 8 ? 8 : m->pomo_fatti; double q = KD_W / 2.0 - (k * 60 - 16) / 2.0;
+    for (int i = 0; i < k; i++) kr_icon(IC_POMODORO, q + i * 60, 1060, 44, fg);
+    if (m->pomo_fatti > 8) { snprintf(b, sizeof b, "+%d", m->pomo_fatti - 8); kr_str s; kr_clean(&s, b, 8); kr_text(s.s, s.n, q + k * 60 + 4, 1096, 36, 600, KR_LEFT, fg); }
+  }
+  /* tasti: pieno quello principale, col solo bordo l'altro */
+  const char *via = !fase ? "Inizia" : m->pomo_fermo ? "Riprendi" : "Ferma"; double y = 1230, h = 120;
+  sq(KD_W / 2.0 - 340, y, 330, h, 44, fg); { kr_str s; kr_clean(&s, via, 16); kr_text(s.s, s.n, KD_W / 2.0 - 175, y + 75, 44, 700, KR_CENTER, bg); }
+  sq(KD_W / 2.0 + 10, y, 330, h, 44, fg); sq(KD_W / 2.0 + 15, y + 5, 320, h - 10, 40, bg); { kr_str s; kr_clean(&s, "Esci", 16); kr_text(s.s, s.n, KD_W / 2.0 + 175, y + 75, 44, 600, KR_CENTER, fg); }
+  hit(KD_W / 2 - 360, y - 20, y + h + 20, 360, HIT_POMO_VIA, -1); hit(KD_W / 2, y - 20, y + h + 20, 360, HIT_POMO_FINE, -1);
+}
+/* ---- scheda di un lavoro */
+static double riga_l(const char *nome, const char *v, double y, int max, bool linea) {
+  if (!v[0]) return y;
+  if (linea) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+  text(nome, M + 44, y + 52, 400, 32, 500, 1, 0x55);
+  int n = text(v, M + 44, y + 108, R - 88, 46, 600, max, 0);
+  return y + 108 + (n - 1) * 46 * 1.16 + 40;
+}
+static void lavoro(ctx *c) {
+  int i = c->m->aperto; char b[64], h[16];
+  hit(M, 36, 172, R, HIT_VIEW_POI, -1);
+  freccia(M + 26, 102, 26, -1, 11, 0);
+  if (i < 0 || i >= c->n || !date(&c->m->items[i])) { text("Lavoro", M + 66, 136, 700, 100, 800, 1, 0); card(M, 180, R, 1204, BG); text("Questo lavoro non c\xE2\x80\x99\xC3\xA8 pi\xC3\xB9", M + 44, 254, 880, 40, 500, 1, 0x55); return; }
+  it a = &c->m->items[i]; int d = date(a); kr_str s; title_of(&s, a);
+  double z = 100; while (z > 56 && kr_width(s.s, s.n, z, 800) > R - 80) z -= 2;
+  text_k(&s, M + 66, 136, R - 70, z, 800, 1, 0, KR_LEFT, false);
+  card(M, 180, R, 250, 0);
+  int ic = kind(a) == K_JOB && (a->cat == CAT_NONE || a->cat == CAT_FARE) ? CAT_LAVORO : icon_of(a);
+  if (d == c->t) snprintf(b, sizeof b, "Oggi"); else if (d == next_day(c->t)) snprintf(b, sizeof b, "Domani"); else d_lunga(b, sizeof b, d, c->t);
+  text(b, M + 44, 270, 740, fit(b, 60, 40, 700, 740), 700, 1, 255);
+  time_of(h, sizeof h, a);
+  if (h[0]) snprintf(b, sizeof b, "ore %s", h); else snprintf(b, sizeof b, "orario da definire");
+  text(b, M + 44, 366, 740, 60, h[0] ? 700 : 500, 1, h[0] ? 255 : 0xAA);
+  kr_icon(ic, M + R - 164, 240, 120, 255);
+  card(M, 454, R, 750, BG);
+  double y = riga_l("Dove", a->dove, 464, 2, false); bool v = a->dove[0];
+  y = riga_l("Compenso", a->paga, y, 1, v); v = v || a->paga[0];
+  if (a->note[0]) { int m = (int)((1190 - y - 60) / 46); if (m > 8) m = 8; if (v) kr_rect(M + 44, y, R - 88, 2, 0xB5); text("Note", M + 44, y + 52, 400, 32, 500, 1, 0x55); text(a->note, M + 44, y + 100, R - 88, 38, 500, m, 0); v = true; }
+  if (!v) text("Nessun dettaglio: scrivi luogo e compenso nella descrizione", M + 44, 530, R - 88, 38, 500, 2, 0x55);
+  if (a->id[0]) {
+    sq(M, 1232, R, 132, 54, a->done ? BG : 0); kr_clean(&s, a->done ? "Fatto. Tocca per annullare" : "Segna come fatto", 48);
+    kr_text(s.s, s.n, KD_W / 2.0, 1314, 46, 700, KR_CENTER, a->done ? 0 : 255); hit(M, 1220, 1376, R, HIT_TASK, i);
+  }
 }
 static void mese(ctx *c) {
   char b[48]; int t = c->t, m0 = t / 10000 * 12 + t / 100 % 100 - 1 + mese_v, y0 = m0 / 12, m = m0 % 12 + 1, first = y0 * 10000 + m * 100 + 1;
@@ -746,8 +833,8 @@ int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
   x->z = c->text_scale >= 1 && c->text_scale <= 1.2 ? c->text_scale : c->text_scale > 1.2 ? 1.2 : 1;
   bool msg = m->message[0] != 0;
   prepare_order(x);
-  bool nero = c->view == VIEW_SPENTO;
-  if (nero) spento(x);
+  bool nero = c->view == VIEW_SPENTO || c->view == VIEW_POMODORO;      /* pagine senza piede ne' avvisi */
+  if (nero) { if (c->view == VIEW_SPENTO) spento(x); else pomodoro(x); }
   else if (msg) avviso(m->message);
   else if (!okdate(m->today)) { avviso("Manca la data\nIl Kobo deve collegarsi al Wi-Fi per sapere che giorno \xC3\xA8."); msg = true; }
   else switch (c->view) {
@@ -759,6 +846,7 @@ int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
     case VIEW_METEO: meteo_sett(x); break;
     case VIEW_ORARIO: orario(x); break;
     case VIEW_LUCE: luce(x); break;
+    case VIEW_LAVORO: lavoro(x); break;
     default: giorno(x);
   }
   if (!nero) piede(m, msg);
