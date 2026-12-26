@@ -18,7 +18,7 @@ int pl_write_atomic(const char *abs, const void *p, size_t n);  /* temporaneo, f
 int pl_put(const char *abs, const char *s);          /* scrive un file di /sys o /dev */
 
 int pl_show(const uint8_t *px, int modo);            /* 0 solo da KD_FOOTER_Y in giu', 1 tutto, 2 tutto dopo una pulizia dalle ombre */
-int pl_show_rect(const uint8_t *px, int x, int y, int w, int h);  /* solo un riquadro, senza lampeggio */
+int pl_show_rect(const uint8_t *px, int x, int y, int w, int h, bool veloce);   /* veloce: non aspetta la fine del disegno */  /* solo un riquadro, senza lampeggio */
 int pl_battery(void);                                /* 0-100, -1 ignota */
 bool pl_in_carica(void);                             /* il caricatore sta alimentando */
 void pl_light(int livello);                          /* luce frontale 0-10 */

@@ -1,4 +1,5 @@
 #include "coda.h"
+#include <stdio.h>
 #include <string.h>
 
 static uint32_t crc(const void *p, size_t n) {
@@ -76,10 +77,12 @@ bool coda_tocca(coda *c, const kd_item *it, int oggi) {
   via_fatta(c, f);
   return true;
 }
-int coda_attesa(const coda *c) { int n = 0; for (int i = 0; i < c->nv; i++) n += c->v[i].stato == ST_ATTESA; return n; }
+/* le voci appena scritte sul Kobo hanno un id provvisorio: la spunta parte quando arriva quello vero */
+static bool provv(const char *id) { return !strncmp(id, "loc-", 4); }
+int coda_attesa(const coda *c) { int n = 0; for (int i = 0; i < c->nv; i++) n += c->v[i].stato == ST_ATTESA && !provv(c->v[i].id); return n; }
 int coda_prendi(coda *c, coda_voce *out, int max) {
   int n = 0;
-  for (int i = 0; i < c->nv && n < max; i++) if (c->v[i].stato == ST_ATTESA) {
+  for (int i = 0; i < c->nv && n < max; i++) if (c->v[i].stato == ST_ATTESA && !provv(c->v[i].id)) {
     bool in_volo = false;                                             /* stessa attivita' gia' in volo: aspetta il giro dopo */
     for (int j = 0; j < c->nv; j++) if (j != i && c->v[j].stato == ST_INVIO && !strcmp(c->v[j].id, c->v[i].id)) in_volo = true;
     if (in_volo) continue;
@@ -135,6 +138,12 @@ int coda_fondi(const coda *c, kd_item *it, int n, int max, int oggi) {
     if (n < max) { it[n] = *f; it[n++].done = true; }
   }
   return n;
+}
+void coda_rinomina(coda *c, const char *id, const char *nuovo) {
+  char k[40];
+  snprintf(k, sizeof k, "%s", id);
+  for (int i = 0; i < c->nv; i++) if (!strcmp(c->v[i].id, k)) { if (nuovo[0]) snprintf(c->v[i].id, sizeof c->v[i].id, "%s", nuovo); else via_voce(c, i--); }
+  for (int i = 0; i < c->nf; i++) if (!strcmp(c->f[i].id, k)) { if (nuovo[0]) snprintf(c->f[i].id, sizeof c->f[i].id, "%s", nuovo); else via_fatta(c, i--); }
 }
 int coda_salva(coda *c, coda_scrivi w) {
   c->dim = sizeof *c;

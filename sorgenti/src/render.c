@@ -267,7 +267,8 @@ static void list(const ctx *c, const vec *a, double x, double y, double w, doubl
       right(b, x + w, y + z * .86, z * .68, 500, 0x55);
     }
     double sotto = y + dmax(1, n) * z * 1.16 + z * .5;
-    if (a->v[i]->id[0]) hit(cx, y - z * .25, sotto - z * .25, cw, HIT_TASK, (int)(a->v[i] - c->m->items));
+    if (a->v[i]->id[0]) hit(cx, y - z * .25, sotto - z * .25, a->v[i]->done ? cw : 150, HIT_TASK, (int)(a->v[i] - c->m->items));
+    if (a->v[i]->id[0] && !a->v[i]->done) hit(cx + 150, y - z * .25, sotto - z * .25, cw - 150, HIT_MODIFICA, (int)(a->v[i] - c->m->items));
     y = sotto;
   }
   if (i < a->n) {
@@ -465,11 +466,12 @@ static void poi_lista(ctx *c) {
   }
   sortv(a);
   for (int i = 0; i < c->n; i++) if (!date(&c->m->items[i])) push(a, &c->m->items[i]);
-  hit(M, 36, 172, 660, HIT_VIEW_GIORNO, -1);
+  hit(M, 36, 172, 510, HIT_VIEW_GIORNO, -1);
   freccia(M + 26, 102, 26, -1, 11, 0);
   bottone(M + R - 92, 58, IC_AGGIORNA, c->m->busy, HIT_REFRESH);
   bottone(M + R - 200, 58, IC_LUCE, c->m->light > 0, HIT_VIEW_LUCE);
   bottone(M + R - 308, 58, IC_POMODORO, false, HIT_VIEW_POMODORO);
+  { double px = M + R - 416 + 46; sq(px - 46, 58, 92, 92, 30, BG); kr_rect(px - 22, 100, 44, 8, 0); kr_rect(px - 4, 82, 8, 44, 0); hit(px - 54, 36, 172, 108, HIT_SCRIVI, SCRIVI_NUOVA); }
   text("Poi", M + 66, 136, 500, 100, 800, 1, 0);
   card(M, 180, R, 1204, BG);
   pag_n = 1;
@@ -479,7 +481,7 @@ static void poi_lista(ctx *c) {
     const double giu = pag_n > 1 || giro == 1 ? 1284 : 1362; double y = su; int p = 0, last = -1;
     if (giro == 2 && pag_v >= pag_n) pag_v = pag_n - 1;
     for (int i = 0; i < a->n; i++) {
-      it v = a->v[i]; int d = date(v); bool fare = kind(v) == K_FARE && v->id[0], tocca = fare || (v->job && v->id[0]); kr_str s; lines L; double hw = 0, s2 = z * .86;
+      it v = a->v[i]; int d = date(v); bool fare = kind(v) == K_FARE && v->id[0], scu = kind(v) == K_SCUOLA && v->id[0], tocca = fare || (v->job && v->id[0]); kr_str s; lines L; double hw = 0, s2 = z * .86;
       time_of(h, sizeof h, v);
       if (h[0]) { s2 = fit(h, z * .86, z * .5, 500, W * .4); hw = width(h, s2, 500) + 20; }
       title_of(&s, v); wrap(&L, &s, W - z * 1.5 - hw, z, 500, 2, false);
@@ -499,8 +501,9 @@ static void poi_lista(ctx *c) {
         double q = y + 44 * c->z;
         if (fare) { if (v->done) ring_done(X + z * .42, q - z * .36, z * .4); else ring(X + z * .42, q - z * .36, z * .4); }
         else kr_icon(icon_of(v), X, q - z * .86, z, 0);
-        if (tocca) hit(M, y, y + riga, fare ? R : 150, HIT_TASK, (int)(v - c->m->items));
-        if (tocca && !fare) hit(M + 150, y, y + riga, R - 150, HIT_LAVORO, (int)(v - c->m->items));
+        if (tocca) hit(M, y, y + riga, fare && v->done ? R : 150, HIT_TASK, (int)(v - c->m->items));
+        if (tocca && !(fare && v->done)) hit(M + 150, y, y + riga, R - 150, fare ? HIT_MODIFICA : HIT_LAVORO, (int)(v - c->m->items));
+        if (scu) hit(M, y, y + riga, R, HIT_MODIFICA, (int)(v - c->m->items));
         if (h[0]) right(h, X + W, q, s2, 500, 0x44);
         text_it(v, X + z * 1.5, q, W - z * 1.5 - hw, z, 500, 2, 0);
       }
@@ -658,6 +661,95 @@ static double riga_l(const char *nome, const char *v, double y, int max, bool li
   int n = text(v, M + 44, y + 108, R - 88, 46, 600, max, 0);
   return y + 108 + (n - 1) * 46 * 1.16 + 40;
 }
+/* come riga_l, ma se si puo' scrivere ha la freccia e resta anche vuota */
+static double campo(const char *nome, const char *v, double y, int max, bool linea, bool mod) {
+  if (!mod) return riga_l(nome, v, y, max, linea);
+  if (linea) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+  text(nome, M + 44, y + 52, 400, 32, 500, 1, 0x55);
+  int n = v[0] ? text(v, M + 44, y + 108, R - 150, 46, 600, max, 0) : text("Aggiungi", M + 44, y + 108, R - 150, 46, 500, 1, 0x77);
+  double f = y + 108 + (n - 1) * 46 * 1.16 + 40;
+  freccia(M + R - 54, (y + f) / 2, 13, 1, 6, 0x77);
+  return f;
+}
+/* ---- tastiera */
+#define TY 690.0
+#define TP 138.0
+#define TH 124.0
+static void tasto(double x, int r, double w, int cod, const char *u, double z, int wt, bool nero) {
+  double y = TY + r * TP;
+  sq(x, y, w, TH, 26, nero ? 0 : BG);
+  hit(x - 5, y - 7, y + TH + 7, w + 10, HIT_TASTO, cod);
+  if (u) { kr_str s; kr_clean(&s, u, 32); kr_text(s.s, s.n, x + w / 2, y + TH / 2 + z * .35, z, wt, KR_CENTER, nero ? 255 : 0); }
+}
+static void riga_t(const char *u, int r, double x, double w, bool su) {
+  for (; *u; x += w + 10) {
+    char b[5] = ""; int c = (unsigned char)*u, k = c < 0x80 ? 1 : c < 0xE0 ? 2 : 3;
+    if (k == 2) c = (c & 31) << 6 | (u[1] & 63); else if (k == 3) c = (c & 15) << 12 | (u[1] & 63) << 6 | (u[2] & 63);
+    if (su && ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF9))) { c -= 32; if (k == 1) b[0] = (char)c; else { b[0] = (char)(0xC0 | c >> 6); b[1] = (char)(0x80 | (c & 63)); } }
+    else memcpy(b, u, (size_t)k);
+    tasto(x, r, w, c, b, 50, 500, false); u += k;
+  }
+}
+static void scrivi(ctx *c) {
+  const kd_scrivi *s = &c->m->scrivi; const bool nuova = s->modo == SCRIVI_NUOVA || s->modo == SCRIVI_MODIFICA; char b[48];
+  static const char *const T[] = { "", "Nuova", "Dove", "Compenso", "Note", "Modifica" };
+  hit(M, 36, 172, R, HIT_ANNULLA, -1);
+  freccia(M + 26, 102, 26, -1, 11, 0);
+  text(T[s->modo > 0 && s->modo < 6 ? s->modo : 0], M + 66, 136, 700, 100, 800, 1, 0);
+  /* testo: si vedono sempre le ultime righe, dove si sta scrivendo */
+  const double ch = nuova ? 170 : 478, W = R - 96, z = 50; const int righe = nuova ? 2 : 7;
+  card(M, 180, R, ch, BG);
+  kr_str q; kr_clean(&q, s->testo, sizeof s->testo);
+  size_t tl = strlen(s->testo);
+  if (tl && s->testo[tl - 1] == ' ' && q.n < KR_MAXCP && (!q.n || q.s[q.n - 1] != ' ')) q.s[q.n++] = ' ';
+  int in[KR_MAXCP + 1], n = 0, i = 0; in[n++] = 0;
+  for (int sp = -1; i < q.n; i++) {
+    if (q.s[i] == ' ') sp = i;
+    else if (kr_width(q.s + in[n - 1], i + 1 - in[n - 1], z, 500) > W) { in[n] = sp >= in[n - 1] ? sp + 1 : i; if (in[n] <= in[n - 1]) in[n] = in[n - 1] + 1; n++; }
+  }
+  in[n] = q.n;
+  int da = n > righe ? n - righe : 0; double y = nuova ? 246 : 262, cx = M + 48;
+  for (int r = da; r < n; r++, y += 62) {
+    int l = in[r + 1] - in[r];
+    kr_text(q.s + in[r], l, M + 48, y, z, 500, KR_LEFT, 0);
+    if (r == n - 1) cx = M + 48 + dmin(W + 8, kr_width(q.s + in[r], l, z, 500));
+  }
+  y -= 62;
+  if (!q.n) text(nuova ? "Per esempio: Festa alle 23" : s->modo == SCRIVI_DOVE ? "Luogo o indirizzo" : s->modo == SCRIVI_PAGA ? "Per esempio 150 \xE2\x82\xAC" : "Scrivi una nota", M + 66, nuova ? 246 : 262, 860, z, 500, 1, 0x88);
+  kr_rect(cx + 4, y - 44, 5, 58, 0);
+  if (nuova) for (int g = 0; g < 5; g++) {
+    static const struct { int cat; const char *n; } K[5] = { { CAT_FARE, "Da fare" }, { CAT_FOTO, "Foto" }, { CAT_VIDEO, "Video" }, { CAT_LAVORO, "Lavoro" }, { CAT_SCUOLA, "Scuola" } };
+    const double w = (R - 40) / 5, x = M + g * (w + 10), tw = width(K[g].n, 32, 600), ix = x + (w - tw - 46) / 2; const bool su = (int)s->cat == K[g].cat;
+    sq(x, 362, w, 98, 34, su ? 0 : BG);
+    if (g) kr_icon(K[g].cat, ix, 394, 34, su ? 255 : 0); else { kr_circle(ix + 17, 411, 15, su ? 255 : 0); kr_circle(ix + 17, 411, 10, su ? 0 : BG); }
+    text(K[g].n, ix + 46, 422, w, 32, 600, 1, su ? 255 : 0);
+    hit(x - 5, 357, 465, w + 10, HIT_CAT, K[g].cat);
+  }
+  if (nuova && s->fisso) text("Si ripete: il giorno si cambia da Todoist", M + 48, 552, W, 36, 500, 1, 0x55);
+  else if (nuova) for (int g = 0, d = c->t; g < 8; g++, d = next_day(d)) {
+    double w = (R - 30) / 4, x = M + g % 4 * (w + 10), k = 474 + g / 4 * 108; bool su = g == s->giorno; kr_str e;
+    if (g == 0) strcpy(b, "Oggi"); else if (g == 1) strcpy(b, "Domani"); else if (g == SENZA_DATA) strcpy(b, "Senza data"); else if (g == ALTRO_GIORNO && okdate(s->data)) d_dm(b, sizeof b, s->data); else d_wd(b, sizeof b, d);
+    sq(x, k, w, 98, 34, su ? 0 : BG); kr_clean(&e, b, 24); kr_text(e.s, e.n, x + w / 2, k + 62, 36, su ? 700 : 500, KR_CENTER, su ? 255 : 0);
+    hit(x - 5, k - 5, k + 101, w + 10, HIT_GIORNO_NUOVA, g);
+  }
+  const double w = (R - 90) / 10, p = w + 10; const bool su = s->maiusc;
+  riga_t("1234567890", 0, M, w, false);
+  if (s->simboli) { riga_t("\xC3\xA0\xC3\xA8\xC3\xA9\xC3\xAC\xC3\xB2\xC3\xB9\xE2\x82\xAC/-'", 1, M, w, su); riga_t("():;!?\"@&", 2, M + p / 2, w, false); riga_t("+#%*=_\xC2\xB0", 3, M + p * 1.5, w, false); }
+  else { riga_t("qwertyuiop", 1, M, w, su); riga_t("asdfghjkl", 2, M + p / 2, w, su); riga_t("zxcvbnm", 3, M + p * 1.5, w, su); }
+  { const double t = w * 1.5 + 5, a = M + t / 2, o = TY + 3 * TP + TH / 2; const int g = su ? 255 : 0;                /* maiuscola */
+    tasto(M, 3, t, TASTO_MAIUSC, NULL, 0, 0, su);
+    kr_new(); kr_move(a, o - 28); kr_line(a + 30, o + 4); kr_line(a + 13, o + 4); kr_line(a + 13, o + 28); kr_line(a - 13, o + 28); kr_line(a - 13, o + 4); kr_line(a - 30, o + 4); kr_close(); kr_fill(g, false);
+    const double x = M + R - t, f = x + t / 2; tasto(x, 3, t, TASTO_CANC, NULL, 0, 0, false);                         /* cancella */
+    kr_new(); kr_move(f - 38, o); kr_line(f - 14, o - 26); kr_line(f + 34, o - 26); kr_line(f + 34, o + 26); kr_line(f - 14, o + 26); kr_close(); kr_fill(0, false);
+    for (int v = -1; v < 2; v += 2) { kr_new(); kr_move(f - 3, o - v * 14); kr_line(f + 3, o - v * 14); kr_line(f + 25, o + v * 14); kr_line(f + 19, o + v * 14); kr_close(); kr_fill(255, false); }
+  }
+  const double t = p * 1.5 - 10, sv = p * 2.5 - 10;
+  tasto(M, 4, t, TASTO_SIMBOLI, s->simboli ? "abc" : "\xC3\xA0\xC3\xA8?!", 38, 600, false);
+  tasto(M + p * 1.5, 4, w, ',', ",", 50, 600, false); tasto(M + p * 2.5, 4, p * 4 - 10, ' ', "spazio", 34, 500, false); tasto(M + p * 6.5, 4, w, '.', ".", 50, 600, false);
+  const bool si = !nuova || q.n > 0; const double k = TY + 4 * TP; kr_str e;
+  sq(M + p * 7.5, k, sv, TH, 26, si ? 0 : BG); kr_clean(&e, "Salva", 8); kr_text(e.s, e.n, M + p * 7.5 + sv / 2, k + 77, 42, 700, KR_CENTER, si ? 255 : 0x88);
+  if (si) hit(M + p * 7.5 - 5, k - 7, k + TH + 7, sv + 10, HIT_SALVA, -1);
+}
 static void lavoro(ctx *c) {
   int i = c->m->aperto; char b[64], h[16];
   hit(M, 36, 172, R, HIT_VIEW_POI, -1);
@@ -673,11 +765,17 @@ static void lavoro(ctx *c) {
   time_of(h, sizeof h, a);
   if (h[0]) snprintf(b, sizeof b, "ore %s", h); else snprintf(b, sizeof b, "orario da definire");
   text(b, M + 44, 366, 740, 60, h[0] ? 700 : 500, 1, h[0] ? 255 : 0xAA);
-  kr_icon(ic, M + R - 164, 240, 120, 255);
+  kr_icon(ic, M + R - (a->id[0] ? 210 : 164), 240, 120, 255);
+  if (a->id[0]) { freccia(M + R - 54, 305, 13, 1, 6, 0xAA); hit(M, 176, 434, R, HIT_MODIFICA, i); }
   card(M, 454, R, 750, BG);
-  double y = riga_l("Dove", a->dove, 464, 2, false); bool v = a->dove[0];
-  y = riga_l("Compenso", a->paga, y, 1, v); v = v || a->paga[0];
-  if (a->note[0]) { int m = (int)((1190 - y - 60) / 46); if (m > 8) m = 8; if (v) kr_rect(M + 44, y, R - 88, 2, 0xB5); text("Note", M + 44, y + 52, 400, 32, 500, 1, 0x55); text(a->note, M + 44, y + 100, R - 88, 38, 500, m, 0); v = true; }
+  bool mod = a->id[0] != 0;                              /* si possono scrivere solo quelli di Todoist */
+  double y0 = 464, y = campo("Dove", a->dove, y0, 2, false, mod); bool v = a->dove[0] || mod;
+  if (mod) hit(M, y0 - 10, y, R, HIT_SCRIVI, SCRIVI_DOVE);
+  y0 = y; y = campo("Compenso", a->paga, y, 1, v, mod); v = v || a->paga[0];
+  if (mod) { hit(M, y0, y, R, HIT_SCRIVI, SCRIVI_PAGA); bool corta = strlen(a->note) < sizeof a->note - 5;      /* troppo lunga per lo schermo: riscriverla da qui ne perderebbe un pezzo */
+    if (corta) hit(M, y, 1204, R, HIT_SCRIVI, SCRIVI_NOTE);
+    if (!a->note[0]) campo("Note", "", y, 1, true, true); else if (corta) freccia(M + R - 54, y + 74, 13, 1, 6, 0x77); }
+  if (a->note[0]) { int m = (int)((1190 - y - 60) / 46); if (m > 8) m = 8; if (v) kr_rect(M + 44, y, R - 88, 2, 0xB5); text("Note", M + 44, y + 52, 400, 32, 500, 1, 0x55); text(a->note, M + 44, y + 100, R - 88 - (mod ? 50 : 0), 38, 500, m, 0); v = true; }
   if (!v) text("Nessun dettaglio: scrivi luogo e compenso nella descrizione", M + 44, 530, R - 88, 38, 500, 2, 0x55);
   if (a->id[0]) {
     sq(M, 1232, R, 132, 54, a->done ? BG : 0); kr_clean(&s, a->done ? "Fatto. Tocca per annullare" : "Segna come fatto", 48);
@@ -847,6 +945,7 @@ int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
     case VIEW_ORARIO: orario(x); break;
     case VIEW_LUCE: luce(x); break;
     case VIEW_LAVORO: lavoro(x); break;
+    case VIEW_SCRIVI: scrivi(x); break;
     default: giorno(x);
   }
   if (!nero) piede(m, msg);

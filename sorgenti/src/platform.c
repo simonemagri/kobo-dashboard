@@ -70,12 +70,13 @@ int pl_run(char *const argv[], int timeout_s) {
   }
   setpgid(p, p);
   int st;
+  int passi = 0;
   for (int64_t fine = pl_mono() + timeout_s;;) {
     pid_t r = waitpid(p, &st, WNOHANG);
     if (r == p) return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     if (r < 0 && errno != EINTR) return 127;
     if (pl_mono() >= fine) break;
-    usleep(50000);
+    usleep(passi++ < 40 ? 5000 : 50000);
   }
   /* un processo bloccato nel kernel non muore nemmeno con KILL: aspettare poco e andare avanti */
   kill(-p, SIGKILL);
@@ -130,7 +131,7 @@ int pl_show(const uint8_t *px, int pieno) {
   if (r) pl_log("schermo: fbink codice %d", r);
   return r ? -1 : 0;
 }
-int pl_show_rect(const uint8_t *px, int x, int y, int w, int h) {
+int pl_show_rect(const uint8_t *px, int x, int y, int w, int h, bool veloce) {
   if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > KD_W || y + h > KD_H) return -1;
   uint8_t *q = malloc((size_t) w * (size_t) h);
   if (!q) return -1;
@@ -142,7 +143,7 @@ int pl_show_rect(const uint8_t *px, int x, int y, int w, int h) {
   snprintf(ys, sizeof ys, "%d", y);
   int r = kd_write_pgm(f, q, w, h);
   free(q);
-  char *a[] = { prog, "--riquadro", f, xs, ys, NULL };
+  char *a[] = { prog, "--riquadro", f, xs, ys, veloce ? "veloce" : NULL, NULL };
   if (!r) r = pl_run(a, 15);
   unlink(f);
   if (r) pl_log("schermo: riquadro, codice %d", r);

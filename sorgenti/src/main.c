@@ -4,6 +4,7 @@
 #include "coda.h"
 #include "render_ext.h"
 #include "frasi.h"
+#include "modif.h"
 #include "versione.h"
 #include "mbedtls/sha256.h"
 #include "textutil.h"
@@ -24,6 +25,7 @@
 #define F_CACHE PL_DIR "/dati.bin"
 #define F_SPUNTE PL_DIR "/spunte.bin"
 #define F_TENT PL_DIR "/tentativi"
+#define F_MODIF PL_DIR "/modifiche.bin"
 #define F_CONTI PL_DIR "/conti.bin"       /* pomodori e riepilogo gia' visto */
 #define F_ORARIO PL_DIR "/orario.txt"
 #define F_PROVA PL_DIR "/in_prova"         /* versione appena installata, non ancora vissuta 60 s (vedi run.sh) */
@@ -59,6 +61,10 @@ static kd_model M;                     /* modello dell'ultimo disegno: gli indic
 static int vista_tocco = -1, giorno_vista;
 static char aperto[40];                /* id del lavoro aperto nella sua scheda */
 static int prima_del_lavoro = VIEW_GIORNO;
+static kd_scrivi W;                    /* tastiera: testo che si sta scrivendo */
+static char chi[40];                   /* voce che si sta modificando, "" = nuova */
+static int prima_di_scrivere = VIEW_POI;
+static modif MF;                       /* voci nuove e modifiche in attesa */
 static bool agg_subito;                /* aggiorna premuto: la versione nuova si installa senza aspettare */
 /* pomodoro: 25 minuti di studio e 5 di pausa, a ripetizione */
 static struct { int fase; bool fermo; int64_t fine, resta; int mostrati; } P;
@@ -284,7 +290,7 @@ static int data_locale(time_t t, int *ora) {
 /* ---- lavoro in rete: gira in un processo figlio, cosi' il tocco resta vivo e un blocco della rete non ferma niente.
    Il figlio riceve una copia delle spunte da inviare e risponde su una pipe; scrive solo la cache dei dati.
    Le spunte su disco le scrive sempre e solo il processo principale: nessun dato e' condiviso fra i due. ---- */
-typedef struct { uint8_t tipo, esito; coda_voce v; } risposta;       /* tipo 1 = una spunta, 2 = fine (esito generale) */
+typedef struct { uint8_t tipo, esito; coda_voce v; char nuovo[40]; } risposta;       /* tipo 1 = una spunta, 2 = fine (esito generale), 3 = una modifica (v.id e l'id nuovo) */
 static int invia_spunta(const coda_voce *v) {
   char u[160], nome[64];
   kd_resp r;
@@ -306,6 +312,57 @@ static int invia_spunta(const coda_voce *v) {
           : r.status == 400 || r.status == 403 || r.status == 404 || r.status == 410 ? INV_OK
           : r.status == 401 ? INV_TOKEN : INV_RIPROVA;
   if (k) pl_log("spunta: codice %d %s", r.status, r.err);
+  kd_resp_free(&r);
+  return e;
+}
+/* gia' creata, ma la risposta si era persa? Si cerca lo stesso titolo fra le attivita' aperte. 1 si', 0 no, -1 non si sa */
+static int gia_creata(const mod_voce *v, char *id, size_t len) {
+  char cur[512] = "", enc[1600], url[1800], nome[24];
+  for (int p = 0; p < MAX_PAGINE; p++) {
+    kd_resp r;
+    codifica(enc, sizeof enc, cur);
+    snprintf(url, sizeof url, "https://api.todoist.com/api/v1/tasks?limit=200%s%s", cur[0] ? "&cursor=" : "", enc);
+    if (p) snprintf(nome, sizeof nome, "todoist%d", p + 1); else strcpy(nome, "todoist");
+    int k = !prendi(nome, url, C.token, &r, 30, 4u << 20) && r.status == 200 ? mod_trova(r.body, v, id, len, cur, sizeof cur) : -1;
+    kd_resp_free(&r);
+    if (k) return k;
+    if (!cur[0]) return 0;
+  }
+  return 0;
+}
+/* una voce nuova o modificata. Prima di modificare si rilegge com'e' adesso: si toccano solo i campi cambiati */
+static int invia_modifica(const mod_voce *v, char *nuovo, size_t len) {
+  char u[160], nome[64], *j;
+  kd_resp r;
+  bool crea = v->op == MOD_CREA;
+  nuovo[0] = 0;
+  if (crea && v->forse) { int t = gia_creata(v, nuovo, len); if (t) return t > 0 ? INV_OK : INV_RIPROVA; }
+  if (crea) { snprintf(u, sizeof u, "https://api.todoist.com/api/v1/tasks"); j = mod_json(v, NULL); }
+  else {
+    snprintf(u, sizeof u, "https://api.todoist.com/api/v1/tasks/%s", v->id);
+    snprintf(nome, sizeof nome, "task-%s", v->id);
+    bool ok = !prendi(nome, u, C.token, &r, 30, 1u << 20) && r.status == 200;
+    int st = r.status;
+    j = ok ? mod_json(v, r.body) : NULL;
+    kd_resp_free(&r);
+    if (!ok) { pl_log("modifica: lettura, codice %d", st); return st == 401 ? INV_TOKEN : st == 400 || st == 403 || st == 404 || st == 410 ? INV_NO : INV_RIPROVA; }
+  }
+  if (!j) return INV_RIPROVA;
+  int k;
+  if (pl_fake()) {
+    char b[512];
+    FILE *f = fopen(pl_path(b, sizeof b, "/rete/inviate.log"), "ae");
+    if (f) { fprintf(f, "%s %s\n", crea ? "crea" : v->id, j); fclose(f); }
+    prendi("creata", u, NULL, &r, 5, 65536);
+    r.status = 200;
+    f = fopen(pl_path(b, sizeof b, "/rete/post.codice"), "re");
+    if (f) { if (fscanf(f, "%d", &r.status) != 1) r.status = 0; fclose(f); }
+    k = r.status >= 200 && r.status < 300 ? 0 : r.status ? -1 : -2;
+  } else k = kd_post(u, C.token, j, &r, 25, 1u << 20);
+  free(j);
+  int e = !k ? INV_OK : k == -2 || r.status >= 500 ? INV_AMBIGUO : r.status == 400 || r.status == 403 || r.status == 404 || r.status == 410 ? INV_NO : r.status == 401 ? INV_TOKEN : INV_RIPROVA;
+  if (k) pl_log("%s: codice %d %s", crea ? "voce nuova" : "modifica", r.status, r.err);
+  else if (crea && mod_id(r.body, nuovo, len) && gia_creata(v, nuovo, len) <= 0) nuovo[0] = 0;
   kd_resp_free(&r);
   return e;
 }
@@ -356,7 +413,7 @@ static void aggiorna_programma(void) {
   if (!pl_write_atomic(NUOVO "/sha256.txt", somme, strlen(somme)) && !pl_write_atomic(NUOVO "/pronto", riga, strlen(riga))) pl_log("versione %d scaricata", n);
 }
 static bool rispondi(int fd, const risposta *r) { return write(fd, r, sizeof *r) == (ssize_t) sizeof *r; }
-static esito in_rete(int fd, const coda_voce *v, int nv, bool tutto) {
+static esito in_rete(int fd, const coda_voce *v, int nv, const mod_voce *mv, int nm, bool tutto) {
   int64_t t0 = pl_mono();
   int w = pl_wifi_on(C.wifi_ssid, C.wifi_pass), fatte = 0;
   esito e = w == WF_OK ? ES_OK : w == WF_MODULO ? ES_MODULO : w == WF_NON_TROVATA ? ES_NONTROVATA : w == WF_PASSWORD ? ES_PASSWORD : w == WF_IP ? ES_IP : ES_ALTRO;
@@ -365,6 +422,14 @@ static esito in_rete(int fd, const coda_voce *v, int nv, bool tutto) {
     if (pl_run(a, 10)) pl_log("hwclock: non riesco a salvare l'ora");
   }
   bool ko = false;
+  for (int i = 0; i < nm; i++) {
+    risposta r = { .tipo = 3, .esito = INV_RIPROVA };
+    strcpy(r.v.id, mv[i].id);
+    if (e == ES_OK) r.esito = (uint8_t) invia_modifica(&mv[i], r.nuovo, sizeof r.nuovo);
+    if (r.esito == INV_TOKEN) e = ES_TOKEN;
+    ko |= r.esito == INV_RIPROVA || r.esito == INV_AMBIGUO;
+    rispondi(fd, &r);
+  }
   for (int i = 0; i < nv; i++) {
     risposta r = { .tipo = 1, .esito = INV_RIPROVA, .v = v[i] };
     if (e == ES_OK) r.esito = (uint8_t) invia_spunta(&v[i]);
@@ -396,19 +461,25 @@ static esito in_rete(int fd, const coda_voce *v, int nv, bool tutto) {
   pl_log("%s: %s, %d s, %d attivita', batteria %d, spunte %d/%d", tutto ? "aggiornamento" : "invio spunte", nomi[e], (int) (pl_mono() - t0), (int) D.n[0], pl_battery(), fatte, nv);
   return e;
 }
-static struct { pid_t pid; int fd; bool tutto; int64_t t0; size_t pieni; uint8_t buf[sizeof(risposta)]; coda_voce v[CODA_MAX]; int nv; bool finito; esito e; } FI = { .pid = -1, .fd = -1 };
+static struct { pid_t pid; int fd; bool tutto; int64_t t0; size_t pieni; uint8_t buf[sizeof(risposta)]; coda_voce v[CODA_MAX]; int nv; mod_voce mv[MOD_MAX]; int nm; bool finito; esito e; } FI = { .pid = -1, .fd = -1 };
 static int scrivi_spunte(const void *p, size_t n) { return pl_write_atomic(F_SPUNTE, p, n); }
 static void salva_spunte(void) { if (coda_salva(&S, scrivi_spunte)) pl_log("spunte: scrittura fallita (disco pieno?)"); }
+static int scrivi_modif(const void *p, size_t n) { return pl_write_atomic(F_MODIF, p, n); }
+static void salva_modif(void) { if (mod_salva(&MF, scrivi_modif)) pl_log("modifiche: scrittura fallita (disco pieno?)"); }
+static int in_attesa(void) { return coda_attesa(&S) + mod_attesa(&MF); }
 static void segno_vita(void);
 static int disegna(bool tocco);
 static bool figlio_parti(bool tutto) {
   int p[2];
   if (FI.pid > 0 || pipe2(p, O_CLOEXEC)) return false;
   FI.nv = coda_prendi(&S, FI.v, CODA_MAX);
+  FI.nm = mod_prendi(&MF, FI.mv, MOD_MAX);
+  if (FI.nm) salva_modif();
   if (FI.nv) salva_spunte();             /* "in invio" sul disco PRIMA di inviare */
   pid_t f = fork();
   if (f < 0) {
     for (int i = 0; i < FI.nv; i++) coda_esito(&S, &FI.v[i], INV_RIPROVA);
+    for (int i = 0; i < FI.nm; i++) mod_esito(&MF, FI.mv[i].id, INV_RIPROVA, NULL);
     close(p[0]); close(p[1]);
     return false;
   }
@@ -417,7 +488,7 @@ static bool figlio_parti(bool tutto) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);    /* mai un figlio orfano che usa il Wi-Fi del programma ripartito */
     alarm(tutto ? 900 : 600);
     risposta r = { .tipo = 2 };
-    r.esito = (uint8_t) in_rete(p[1], FI.v, FI.nv, tutto);
+    r.esito = (uint8_t) in_rete(p[1], FI.v, FI.nv, FI.mv, FI.nm, tutto);
     rispondi(p[1], &r);
     _exit(0);
   }
@@ -440,7 +511,21 @@ static bool figlio_leggi(void) {
     memcpy(&r, FI.buf, sizeof r);
     FI.pieni = 0;
     if (r.tipo == 2) { FI.finito = true; FI.e = (esito) r.esito; }
-    else {
+    else if (r.tipo == 3) {
+      r.v.id[sizeof r.v.id - 1] = r.nuovo[sizeof r.nuovo - 1] = 0;
+      bool crea = !strncmp(r.v.id, MOD_LOC, 4);
+      mod_esito(&MF, r.v.id, r.esito, r.nuovo);
+      if (r.esito == INV_NO) pl_log("modifica rifiutata da Todoist");
+      if (crea && ((r.esito == INV_OK && r.nuovo[0]) || r.esito == INV_NO)) {      /* da adesso ha il suo id vero */
+        coda_rinomina(&S, r.v.id, r.esito == INV_OK ? r.nuovo : "");
+        if (!strcmp(aperto, r.v.id)) strcpy(aperto, r.nuovo);
+        if (!strcmp(chi, r.v.id) && r.nuovo[0]) strcpy(chi, r.nuovo);
+        salva_spunte();
+      }
+      if (!FI.tutto && (r.esito == INV_OK || r.esito == INV_NO)) riaperta = true;    /* si rilegge tutto: orari e nomi come li vede Todoist */
+      for (int i = 0; i < FI.nm; i++) if (!strcmp(FI.mv[i].id, r.v.id)) { FI.mv[i] = FI.mv[--FI.nm]; break; }
+      salva_modif();
+    } else {
       coda_esito(&S, &r.v, r.esito);
       if (r.v.op == OP_RIAPRI && r.esito == INV_OK && !FI.tutto) riaperta = true;
       for (int i = 0; i < FI.nv; i++) if (!strcmp(FI.v[i].id, r.v.id)) { FI.v[i] = FI.v[--FI.nv]; break; }
@@ -455,6 +540,8 @@ static bool figlio_leggi(void) {
     pl_log("lavoro in rete interrotto (stato %d)", st);
     for (int i = 0; i < FI.nv; i++) coda_esito(&S, &FI.v[i], INV_AMBIGUO);
     if (FI.nv) salva_spunte();
+    for (int i = 0; i < FI.nm; i++) mod_esito(&MF, FI.mv[i].id, INV_AMBIGUO, NULL);
+    if (FI.nm) salva_modif();
     pl_wifi_off();
   }
   FI.pid = -1; FI.fd = -1;
@@ -464,6 +551,7 @@ static bool figlio_leggi(void) {
     ultimo = FI.e;
   }
   if (FI.tutto) { cache_leggi(F_CACHE_TMP); carica_config(); dati_nuovi = true; }
+  if (FI.tutto && FI.e == ES_OK) { int n0 = MF.n; mod_pulisci(&MF); if (MF.n != n0) salva_modif(); }
   if (FI.tutto && FI.e == ES_OK && coda_incerte(&S)) { coda_verifica(&S, D.v[0], D.n[0]); salva_spunte(); }
   return true;
 }
@@ -503,6 +591,7 @@ static int modello(kd_model *m, kd_item *tt) {
       if (!S.f[k].job && !strcmp(D.v[0][i].id, S.f[k].id) && D.v[0][i].date == S.f[k].date) { memmove(&D.v[0][i], &D.v[0][i + 1], (size_t) (--D.n[0] - i) * sizeof(kd_item)); break; }
   int n = 0;
   for (int s = 0; s < NSRC; s++) for (int i = 0; i < D.n[s]; i++) kd_push(tt, KD_MAX_ITEMS, &n, &D.v[s][i]);
+  n = mod_fondi(&MF, tt, n, KD_MAX_ITEMS);
   coda_giorno(&S, m->today);
   n = coda_fondi(&S, tt, n, KD_MAX_ITEMS, m->today);
   kd_sort(tt, n);
@@ -532,6 +621,7 @@ static int modello(kd_model *m, kd_item *tt) {
       }
     }
   }
+  m->scrivi = W;
   m->aperto = -1;
   for (int i = 0; aperto[0] && i < n; i++) if (!strcmp(tt[i].id, aperto)) m->aperto = i;
   int64_t rs = !P.fase ? POMO_S(1) : P.fermo ? P.resta : P.fine - pl_mono();
@@ -544,23 +634,27 @@ static int modello(kd_model *m, kd_item *tt) {
 /* 0 fatto o niente da fare, -1 schermo non aggiornato. tocco = dopo una spunta: righe ferme e solo il riquadro cambiato. */
 static int disegna(bool tocco) {
   int oggi = modello(&M, tutti);
-  if (oggi != giorno_vista) { giorno_vista = oggi; if (vista_tocco != VIEW_POMODORO) vista_tocco = -1; }
+  if (oggi != giorno_vista) { giorno_vista = oggi; if (vista_tocco != VIEW_POMODORO && vista_tocco != VIEW_SCRIVI) vista_tocco = -1; }
   kd_render_page(pagina_poi);
   kd_render_month(mese);
   kd_config c = C;
   if (vista_tocco >= 0) c.view = (kd_view) vista_tocco;
   static bool fermo;                     /* resta vero finche' non c'e' un ridisegno completo, altrimenti le righe salterebbero */
+  if (c.view == VIEW_SCRIVI) tocco = fermo = false;
   if (tocco) fermo = true;
   kd_render_keep_order(fermo);
   if (kd_render(&M, &c, px)) { pl_log("disegno fallito"); return -1; }
   size_t sopra = (size_t) KD_FOOTER_Y * KD_W, tot = (size_t) KD_H * KD_W;
   bool diverso = !ho_mostrato || memcmp(px, mostrato, sopra), pieno = !ho_mostrato || oggi != giorno_pieno || (diverso && !tocco);
   /* cambi piccoli e regolari: senza lampeggio, e un ridisegno completo ogni tanto per le ombre */
-  static int leggeri, fase_su = -1;
+  static int leggeri;
   bool leggero = false;
+  static int vista_prima = -1;
+  const bool scrivo = c.view == VIEW_SCRIVI && vista_prima == VIEW_SCRIVI;
+  vista_prima = (int) c.view;
   if (diverso && ho_mostrato && oggi == giorno_pieno && !tocco) {
-    if (c.view == VIEW_POMODORO) leggero = fase_su == P.fase * 2 + P.fermo && leggeri < 5;
-    else if (c.view == VIEW_GIORNO && leggeri < 60) {      /* e' cambiato solo l'orologio? */
+    /* il pomodoro no: ogni minuto un ridisegno completo, altrimenti sotto il numero nuovo si vede ancora quello vecchio */
+    if (c.view == VIEW_GIORNO && leggeri < 60) {      /* e' cambiato solo l'orologio? */
       int xa = 44 + (C.show_meteo ? 480 : 984) - 190, xb = xa + 160;
       leggero = true;
       for (int y = 0; leggero && y < KD_FOOTER_Y; y++) {
@@ -571,7 +665,7 @@ static int disegna(bool tocco) {
     }
     if (leggero) pieno = false;
   }
-  fase_su = P.fase * 2 + P.fermo;
+  if (scrivo && diverso && ho_mostrato && !fermo) { leggero = true; pieno = false; }     /* tastiera: mai lampeggi mentre si scrive */
   if (pieno && fermo) {
     fermo = false;
     kd_render_keep_order(false);
@@ -593,14 +687,14 @@ static int disegna(bool tocco) {
     x0 &= ~7; x1 |= 7; y0 &= ~7; y1 |= 7;   /* il controllore dello schermo lavora a blocchi di 8 */
     if (x1 >= KD_W) x1 = KD_W - 1;
     if (y1 >= KD_FOOTER_Y) y1 = KD_FOOTER_Y - 1;
-    if (pl_show_rect(px, x0, y0, x1 - x0 + 1, y1 - y0 + 1)) return -1;
+    if (pl_show_rect(px, x0, y0, x1 - x0 + 1, y1 - y0 + 1, scrivo)) return -1;
     memcpy(mostrato, px, sopra);
     if (leggero) leggeri++; else parziali++;
-    if (dati_nuovi) pl_tocchi_scarta();
+    if (dati_nuovi && !scrivo) pl_tocchi_scarta();
     dati_nuovi = false;
   }
   if (!pieno && !memcmp(px + sopra, mostrato + sopra, tot - sopra)) return 0;
-  if (!pieno && tocco) return 0;          /* il piede puo' aspettare */
+  if (!pieno && (tocco || scrivo)) return 0;          /* il piede puo' aspettare */
   static int vista_su = -1;              /* una pagina rimasta ferma piu' di un minuto lascia l'ombra */
   static int64_t da;
   if (pieno && (oggi != giorno_pieno || (vista_su != (int) c.view && pl_mono() - da > 60))) pulizia = true;
@@ -611,9 +705,66 @@ static int disegna(bool tocco) {
   ho_mostrato = true;
   return 0;
 }
+static int giorno_fra(int oggi, int k) {     /* AAAAMMGG fra k giorni */
+  struct tm tm = { .tm_year = oggi / 10000 - 1900, .tm_mon = oggi / 100 % 100 - 1, .tm_mday = oggi % 100 + k, .tm_hour = 12, .tm_isdst = -1 };
+  return data_locale(mktime(&tm), NULL);
+}
+static void apri_tastiera(int modo, const kd_item *it) {
+  if (modo == SCRIVI_MODIFICA) kd_scrivi_voce(&W, it, M.today);
+  else kd_scrivi_apri(&W, modo, !it ? "" : modo == SCRIVI_DOVE ? it->dove : modo == SCRIVI_PAGA ? it->paga : it->note);
+  snprintf(chi, sizeof chi, "%s", it ? it->id : "");
+  prima_di_scrivere = vista_tocco < 0 ? (int) C.view : vista_tocco;
+  vista_tocco = VIEW_SCRIVI;
+}
+/* tasto Salva: prepara la voce per la coda. Si segnano solo i campi cambiati davvero */
+static void salva_testo(void) {
+  mod_voce v;
+  memset(&v, 0, sizeof v);
+  size_t n = strlen(W.testo);
+  while (n && W.testo[n - 1] == ' ') W.testo[--n] = 0;
+  const kd_item *it = NULL;
+  for (int i = 0; chi[0] && i < M.n; i++) if (!strcmp(tutti[i].id, chi)) it = &tutti[i];
+  int torna = prima_di_scrivere;
+  if (chi[0] && !it) pl_log("la voce da modificare non c'e' piu'");
+  else if (W.modo == SCRIVI_NUOVA || W.modo == SCRIVI_MODIFICA) {
+    if (!n) return;
+    kd_scrivi z;
+    if (it) kd_scrivi_voce(&z, it, M.today);
+    bool scritto = !it || strcmp(z.testo, W.testo), hm = it && strlen(it->time) == 5 && it->time[2] == ':';
+    char ora[6], tit[200];
+    int data = W.giorno == SENZA_DATA ? 0 : W.giorno == ALTRO_GIORNO && W.data ? W.data : giorno_fra(M.today, W.giorno);
+    kd_scrivi_ora(W.testo, tit, sizeof tit, ora);
+    if (!scritto) { strcpy(tit, it->title); strcpy(ora, hm ? it->time : ""); }
+    if (!tit[0] || !data) { if (scritto && (!tit[0] || ora[0])) snprintf(tit, sizeof tit, "%s", W.testo); ora[0] = 0; }
+    snprintf(v.titolo, sizeof v.titolo, "%s", tit);
+    if (it) snprintf(v.prima, sizeof v.prima, "%s", it->title);
+    v.cat = (int32_t) W.cat; v.data = data; strcpy(v.ora, ora);
+    if (!it) v.campi = M_TITOLO | M_DATA | M_CAT;
+    else {
+      if (strcmp(tit, it->title)) v.campi |= M_TITOLO;
+      if (!W.fisso && (W.giorno != z.giorno || (scritto && strcmp(ora, hm ? it->time : "")))) v.campi |= M_DATA;
+      if (W.cat != z.cat) v.campi |= M_CAT;
+    }
+    if (!it) { torna = data == M.today ? VIEW_GIORNO : VIEW_POI; pagina_poi = 0; }
+    else if (torna == VIEW_LAVORO && v.campi & M_CAT && (W.cat == CAT_FARE || W.cat == CAT_SCUOLA)) torna = prima_del_lavoro;   /* non e' piu' un lavoro */
+  } else if (it) {
+    v.campi = W.modo == SCRIVI_DOVE ? M_DOVE : W.modo == SCRIVI_PAGA ? M_PAGA : M_NOTE;
+    if (W.modo == SCRIVI_DOVE) snprintf(v.dove, sizeof v.dove, "%.*s", (int) sizeof v.dove - 1, W.testo);
+    else if (W.modo == SCRIVI_PAGA) snprintf(v.paga, sizeof v.paga, "%.*s", (int) sizeof v.paga - 1, W.testo);
+    else snprintf(v.note, sizeof v.note, "%s", W.testo);
+    if (!strcmp(W.testo, W.modo == SCRIVI_DOVE ? it->dove : W.modo == SCRIVI_PAGA ? it->paga : it->note)) v.campi = 0;
+  }
+  if (it) strcpy(v.id, it->id);
+  if (v.campi) {
+    if (!mod_metti(&MF, &v)) { pl_log("troppe modifiche in attesa"); return; }     /* il testo resta sullo schermo */
+    salva_modif();
+  }
+  vista_tocco = torna;
+}
 /* ritorna: 0 niente, 1 spunta cambiata, 2 vista cambiata, 3 aggiorna subito */
 static int tocchi(void) {
   int x, y, es = 0;
+  bool tasti = false;                    /* tasti premuti ma non ancora disegnati: si disegna quando non ce ne sono altri in fila */
   while (pl_tocco(&x, &y)) {
     ultimo_tocco = pl_mono();
     if (M.message[0] && vista_tocco != VIEW_POMODORO) { es = 3; continue; }                       /* schermata di avviso: toccare = riprova */
@@ -650,6 +801,22 @@ static int tocchi(void) {
         snprintf(aperto, sizeof aperto, "%s", tutti[h[i].item].id);
         prima_del_lavoro = vista_tocco < 0 ? (int) C.view : vista_tocco; vista_tocco = VIEW_LAVORO; es = 2;
       }
+      else if (h[i].action == HIT_TASTO) {
+        bool s = W.simboli;
+        if (kd_scrivi_tasto(&W, h[i].item)) tasti = true;
+        if (s != W.simboli) { disegna(false); tasti = false; }       /* cambiano i tasti sotto le dita */
+      }
+      else if (h[i].action == HIT_GIORNO_NUOVA) { W.giorno = h[i].item; tasti = true; }
+      else if (h[i].action == HIT_CAT) { W.cat = (kd_cat) h[i].item; tasti = true; }
+      else if (h[i].action == HIT_SCRIVI || h[i].action == HIT_MODIFICA) {
+        if (es == 2) break;
+        int q = h[i].action == HIT_MODIFICA ? h[i].item : h[i].item == SCRIVI_NUOVA ? -1 : M.aperto;
+        if (q >= M.n || (q < 0 && h[i].item != SCRIVI_NUOVA) || (q < 0 && !M.today)) break;
+        apri_tastiera(h[i].action == HIT_MODIFICA ? SCRIVI_MODIFICA : h[i].item, q < 0 ? NULL : &tutti[q]);
+        es = 2;
+      }
+      else if (h[i].action == HIT_SALVA) { salva_testo(); tasti = false; es = 2; }
+      else if (h[i].action == HIT_ANNULLA) { vista_tocco = prima_di_scrivere; tasti = false; es = 2; }
       else if (h[i].action == HIT_VIEW_POI && vista_tocco == VIEW_LAVORO) { vista_tocco = prima_del_lavoro; es = 2; }
       else if (h[i].action == HIT_RIEPILOGO) { K.rie_visto = M.today; conti_salva(); es = 2; }
       else if (h[i].action == HIT_VIEW_POMODORO) { vista_tocco = VIEW_POMODORO; es = 2; }
@@ -667,6 +834,7 @@ static int tocchi(void) {
     }
     if (es == 2) disegna(false);
   }
+  if (tasti) disegna(false);
   return es;
 }
 static void avviso(const char *testo) {
@@ -720,7 +888,7 @@ static int ciclo(void) {
   pl_light(0);
   int spia = -1;
   int tasti = pl_keys_open();
-  if (coda_attesa(&S)) invio = pl_mono();
+  if (in_attesa()) invio = pl_mono();
   if (coda_incerte(&S)) subito = true;
   pl_log("versione %s (%d), avvio: %d ingressi, cache %s, spunte da inviare %d", KDASH_NOME, KDASH_VERS, tasti, D.agg ? "presente" : "vuota", coda_attesa(&S));
   for (;;) {
@@ -730,7 +898,7 @@ static int ciclo(void) {
       if (FI.tutto && pulizia) ho_mostrato = false;     /* chiesto col tasto: ridisegna pulendo anche se non c'e' niente di nuovo */
       if (FI.tutto) prossimo = pl_mono() + (int64_t) min * 60;
       if (!FI.tutto && FI.e == ES_OK && coda_incerte(&S)) subito = true;
-      if (!coda_attesa(&S)) invio = 0;
+      if (!in_attesa()) invio = 0;
       else if (FI.e != ES_OK) invio = pl_mono() + (int64_t) min * 60;
       else if (invio <= pl_mono()) invio = pl_mono() + 6;
       if (FI.tutto) riaperta = false;
@@ -743,6 +911,7 @@ static int ciclo(void) {
       P.fase = P.fase == 1 ? 2 : 1;
       P.fine = pl_mono() + POMO_S(P.fase);
     }
+    if (vista_tocco == VIEW_SCRIVI && pl_mono() - ultimo_tocco >= 900) vista_tocco = -1;           /* dimenticata aperta */
     if (torna && pl_mono() - ultimo_tocco >= POI_RESTA) { vista_tocco = -1; torna = false; }     /* la lista si richiude da sola */
     if (parziali > 12 && pl_mono() - ultimo_tocco >= 30) ho_mostrato = false;   /* toglie l'alone con un ridisegno completo */
     if (disegna(ho_mostrato && pl_mono() - ultimo_tocco < 5)) {
@@ -766,7 +935,7 @@ static int ciclo(void) {
       carica_config();
       if (cfg_rc) { prossimo = pl_mono() + 600; subito = false; }
     }
-    if (FI.pid <= 0 && !P.fase && !coda_attesa(&S) && (agg_subito || pl_mono() - ultimo_tocco > 30) && !access(pl_path(pr, sizeof pr, NUOVO "/pronto"), F_OK)) {
+    if (FI.pid <= 0 && !P.fase && vista_tocco != VIEW_SCRIVI && !in_attesa() && (agg_subito || pl_mono() - ultimo_tocco > 30) && !access(pl_path(pr, sizeof pr, NUOVO "/pronto"), F_OK)) {
       avviso("Aggiornamento in corso\nRiparto da solo tra poco, non spegnermi");
       pl_log("passo alla versione nuova");
       pl_light(0);
@@ -809,8 +978,9 @@ static int ciclo(void) {
     }
     int q = tocchi();
     if (q == 3) { subito = true; in_standby(false); }
-    if (coda_attesa(&S) && (q == 1 || !invio)) invio = pl_mono() + 6;      /* ogni tocco sposta l'invio di 6 s */
-    if (!coda_attesa(&S)) invio = 0;
+    if (in_attesa() && (q == 1 || !invio)) invio = pl_mono() + 6;      /* ogni tocco sposta l'invio di 6 s */
+    if (!in_attesa()) invio = 0;
+    if (invio && vista_tocco == VIEW_SCRIVI && invio < pl_mono() + 6) invio = pl_mono() + 6;   /* mentre si scrive il Wi-Fi aspetta */
   }
 }
 
@@ -842,6 +1012,11 @@ static void spunte_leggi(void) {
   size_t n = f ? fread(&t, 1, sizeof t, f) : 0;
   if (f) fclose(f);
   coda_avvio(&S, &t, n);
+  static modif mt;
+  f = fopen(pl_path(b, sizeof b, F_MODIF), "rbe");
+  n = f ? fread(&mt, 1, sizeof mt, f) : 0;
+  if (f) fclose(f);
+  mod_avvio(&MF, &mt, n);
 }
 int main(int argc, char **argv) {
   const char *out = NULL;
@@ -872,7 +1047,7 @@ int main(int argc, char **argv) {
   spunte_leggi();
   carica_config();
   if (!once) return ciclo();
-  if (!cfg_rc) { int p[2]; if (pipe2(p, O_CLOEXEC)) return 1; ultimo = in_rete(p[1], NULL, 0, true); falliti = ultimo != ES_OK; pwd_falliti = ultimo == ES_PASSWORD; }
+  if (!cfg_rc) { int p[2]; if (pipe2(p, O_CLOEXEC)) return 1; ultimo = in_rete(p[1], NULL, 0, NULL, 0, true); falliti = ultimo != ES_OK; pwd_falliti = ultimo == ES_PASSWORD; }
   modello(&M, tutti);
   return kd_render(&M, &C, px) || !out || kd_write_pgm(out, px, KD_W, KD_H) ? 1 : 0;
 }

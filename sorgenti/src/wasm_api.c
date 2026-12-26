@@ -6,7 +6,7 @@
    sim_render(p, len)              legge il JSON e fa la resa completa (fatte in fondo). 0 ok, -1 JSON errato (resta tutto com'era), -2 memoria
    sim_pixels()                    puntatore a sim_width()*sim_height() byte, 0 nero .. 255 bianco
    sim_hits() / sim_hit_count()    zone: 6 int32 ciascuna = x, y, w, h, azione, indice (-1 se non e' una voce)
-   sim_touch(x, y)                 azione sotto il punto: 0 niente, 1 attivita', 2 mese, 3 giorno, 4 aggiorna, 5 poi, 6 pagina avanti, 7 pagina indietro, 8 meteo, 9 orario, 10 luce, 11 mese prima, 12 mese dopo, 13 pomodoro, 14 avvia o ferma, 15 esci dal pomodoro, 16 chiudi riepilogo, 17 apri lavoro (indice), 18 livello luce (indice 0-10). Non cambia nulla
+   sim_touch(x, y)                 azione sotto il punto: 0 niente, 1 attivita', 2 mese, 3 giorno, 4 aggiorna, 5 poi, 6 pagina avanti, 7 pagina indietro, 8 meteo, 9 orario, 10 luce, 11 mese prima, 12 mese dopo, 13 pomodoro, 14 avvia o ferma, 15 esci dal pomodoro, 16 chiudi riepilogo, 17 apri lavoro (indice), 18 livello luce (indice 0-10), 19 scrivi (indice = cosa), 20 tasto (indice = codice), 21 giorno della nuova, 22 salva, 23 annulla, 24 modifica (indice), 25 categoria (indice = kd_cat). Non cambia nulla
    sim_touch_item()                indice della voce dell'ultimo sim_touch, o -1
    sim_get_done(i) / sim_set_done(i, 0|1)   set_done ridisegna tenendo le righe al loro posto; 0 ok, -1 indice errato
    sim_set_view(v)                 0 giorno 1 lista 2 settimana 3 lavori 4 mese; resa completa
@@ -41,7 +41,7 @@ static kd_config CO;
 static int32_t HI[64 * 6];
 static int nh, last = -1, loaded;
 static const char *const CN[8] = { "", "foto", "video", "appuntamenti", "lavoro", "personale", "scuola", "fare" };
-static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento", "pomodoro", "lavoro" };
+static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento", "pomodoro", "lavoro", "scrivi" };
 
 static void str(const cJSON *o, const char *k, char *d, size_t n) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
@@ -87,6 +87,28 @@ API(sim_set_state) int sim_set_state(int standby, int busy, int light, int offli
 API(sim_month) int sim_month(void) { return kd_render_month_now(); }
 API(sim_set_month) int sim_set_month(int o) { kd_render_month(o); return draw(false); }
 API(sim_set_pomo) int sim_set_pomo(int fase, int min, int tot, int fermo, int fatti) { MO.pomo_fase = fase; MO.pomo_min = min; MO.pomo_tot = tot; MO.pomo_fermo = fermo; MO.pomo_fatti = fatti; return draw(false); }
+API(sim_scrivi) int sim_scrivi(int modo) {
+  const kd_item *t = modo > SCRIVI_NUOVA && MO.aperto >= 0 && MO.aperto < MO.n ? &IT[MO.aperto] : NULL;
+  kd_scrivi_apri(&MO.scrivi, modo, !t ? "" : modo == SCRIVI_DOVE ? t->dove : modo == SCRIVI_PAGA ? t->paga : t->note);
+  CO.view = VIEW_SCRIVI; return draw(false);
+}
+API(sim_modifica) int sim_modifica(int i) {
+  if (i < 0 || i >= MO.n) return -1;
+  kd_scrivi_voce(&MO.scrivi, &IT[i], MO.today);
+  CO.view = VIEW_SCRIVI; return draw(false);
+}
+static char TIT[200], ORA[6];                              /* titolo senza l'ora, e ora: "23:00" o "" */
+API(sim_titolo) const char *sim_titolo(void) { kd_scrivi_ora(MO.scrivi.testo, TIT, sizeof TIT, ORA); return TIT; }
+API(sim_titolo_len) int sim_titolo_len(void) { return (int)strlen(TIT); }
+API(sim_ora) const char *sim_ora(void) { return ORA; }
+API(sim_ora_len) int sim_ora_len(void) { return (int)strlen(ORA); }
+API(sim_cat) int sim_cat(int c) { if (c > 0 && c < 8) MO.scrivi.cat = (kd_cat)c; draw(false); return MO.scrivi.cat; }
+API(sim_altro) int sim_altro(void) { return MO.scrivi.giorno == ALTRO_GIORNO ? MO.scrivi.data : 0; }
+API(sim_tasto) int sim_tasto(int c) { return kd_scrivi_tasto(&MO.scrivi, c) ? draw(false) : 1; }
+API(sim_giorno) int sim_giorno(int g) { if (g >= 0 && g <= SENZA_DATA) MO.scrivi.giorno = g; return draw(false); }
+API(sim_testo) const char *sim_testo(void) { return MO.scrivi.testo; }
+API(sim_testo_len) int sim_testo_len(void) { return (int)strlen(MO.scrivi.testo); }
+API(sim_quale) int sim_quale(void) { return MO.scrivi.modo * 10 + MO.scrivi.giorno; }
 API(sim_page) int sim_page(void) { return kd_render_page_now(NULL); }
 API(sim_set_page) int sim_set_page(int p) { kd_render_page(p); return draw(false); }
 API(sim_refresh) int sim_refresh(void) { return draw(false); }
@@ -94,7 +116,8 @@ API(sim_render) int sim_render(const char *p, int len) {
   if (!p || len <= 0) return -1;
   cJSON *o = cJSON_ParseWithLength(p, (size_t)len), *a;
   if (!cJSON_IsObject(o)) { cJSON_Delete(o); return -1; }
-  memset(&MO, 0, sizeof MO); memset(&CO, 0, sizeof CO); memset(IT, 0, sizeof IT);
+  kd_scrivi tieni = MO.scrivi;                                /* i dati nuovi non cancellano quello che si sta scrivendo */
+  memset(&MO, 0, sizeof MO); MO.scrivi = tieni; memset(&CO, 0, sizeof CO); memset(IT, 0, sizeof IT);
   char b[24];
   CO.every_min = 60; CO.text_scale = 1;
   a = cJSON_GetObjectItemCaseSensitive(o, "size"); if (cJSON_IsNumber(a)) CO.text_scale = a->valuedouble;

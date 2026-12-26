@@ -7,7 +7,7 @@
 #define KD_H 1448
 #define KD_MAX_ITEMS 400
 typedef enum { CAT_NONE=0, CAT_FOTO, CAT_VIDEO, CAT_APPUNTAMENTI, CAT_LAVORO, CAT_PERSONALE, CAT_SCUOLA, CAT_FARE } kd_cat;
-typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_POMODORO, VIEW_LAVORO, VIEW_N } kd_view;
+typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_POMODORO, VIEW_LAVORO, VIEW_SCRIVI, VIEW_N } kd_view;
 /* UTF-8, sempre terminate da NUL, troncate su confine di carattere */
 typedef struct {
   char title[160];   /* gia' abbreviato con kd_brief() se job */
@@ -38,6 +38,17 @@ typedef struct {
   kd_orario orario;
   bool cat_on[8]; int night_from, night_to;                /* ore 0-23; uguali = nessuna pausa */
 } kd_config;
+/* tastiera: cosa si sta scrivendo */
+enum { SCRIVI_NO=0, SCRIVI_NUOVA, SCRIVI_DOVE, SCRIVI_PAGA, SCRIVI_NOTE, SCRIVI_MODIFICA /* nome e giorno di una voce che c'e' gia' */ };
+enum { TASTO_MAIUSC=1, TASTO_CANC, TASTO_SIMBOLI };              /* gli altri tasti: il codice Unicode */
+#define SENZA_DATA 7
+#define ALTRO_GIORNO 6             /* con data != 0 il settimo bottone e' il giorno di partenza */
+typedef struct { int modo; char testo[200]; int giorno; /* 0 oggi .. 6, SENZA_DATA, ALTRO_GIORNO */ int data; /* giorno di partenza se non e' fra i prossimi 7: 0 = non c'e' */ bool fisso; /* si ripete: il giorno non si tocca */ kd_cat cat; /* CAT_FARE, CAT_FOTO, CAT_VIDEO, CAT_LAVORO, CAT_SCUOLA */ bool maiusc, simboli; } kd_scrivi;
+void kd_scrivi_apri(kd_scrivi *s, int modo, const char *testo);
+void kd_scrivi_giorno(kd_scrivi *s, int data, int oggi, bool ricorrente);   /* bottone del giorno gia' scelto quando si modifica */
+void kd_scrivi_voce(kd_scrivi *s, const kd_item *it, int oggi);        /* apre SCRIVI_MODIFICA con nome, ora, giorno e categoria */
+void kd_scrivi_ora(const char *testo, char *titolo, size_t len, char ora[6]);   /* "Festa alle 23" -> "Festa" e "23:00"; ora "" se non c'e' */
+bool kd_scrivi_tasto(kd_scrivi *s, int codice);                  /* false = niente da ridisegnare */
 typedef struct {
   kd_item *items; int n;       /* attivita' semplici, lavori, scuola e calendario insieme, ordinati per data+sort */
   kd_weather weather;
@@ -54,6 +65,7 @@ typedef struct {
   int pomo_fatti;              /* completati oggi */
   char ora[8];                 /* orologio nella card della data, "" = niente */
   char frase[200];             /* sotto la data da spento */
+  kd_scrivi scrivi;            /* VIEW_SCRIVI */
   int aperto;                  /* VIEW_LAVORO: indice in items */
   bool rie;                    /* riepilogo della domenica da mostrare */
   int rie_fatte, rie_lavori, rie_pomo;
@@ -65,7 +77,7 @@ typedef struct {
 int kd_render(const kd_model *m, const kd_config *c, uint8_t *px);
 #define KD_FOOTER_Y 1392       /* da qui in giu' solo piede: ora aggiornamento e batteria */
 /* zone toccabili dell'ultima kd_render: ritorna quante ne ha scritte. item = indice in m->items, o -1 */
-typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_VIEW_POMODORO, HIT_POMO_VIA, HIT_POMO_FINE, HIT_RIEPILOGO, HIT_LAVORO /* item = quale */, HIT_LUCE /* item = livello 0-10 */ } kd_action;
+typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_VIEW_POMODORO, HIT_POMO_VIA, HIT_POMO_FINE, HIT_RIEPILOGO, HIT_LAVORO /* item = quale */, HIT_LUCE /* item = livello 0-10 */, HIT_SCRIVI /* item = SCRIVI_... */, HIT_TASTO /* item = codice */, HIT_GIORNO_NUOVA /* item = giorno */, HIT_SALVA, HIT_ANNULLA, HIT_MODIFICA /* item = quale */, HIT_CAT /* item = kd_cat */ } kd_action;
 typedef struct { int x, y, w, h; kd_action action; int item; } kd_hit;
 int kd_hits(kd_hit *out, int max);
 int kd_write_pgm(const char *path, const uint8_t *px, int w, int h);

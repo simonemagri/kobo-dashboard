@@ -35,7 +35,8 @@ int main(int argc, char **argv) {
   int pulisci = argc == 4 && !strcmp(argv[1], "--pieno") && !strcmp(argv[3], "pulisci");
   int pieno = pulisci || (argc == 3 && !strcmp(argv[1], "--pieno"));
   int y = argc == 4 && !strcmp(argv[1], "--striscia") ? atoi(argv[3]) : 0;
-  int riq = argc == 5 && !strcmp(argv[1], "--riquadro"), x = 0;
+  int veloce = argc == 6 && !strcmp(argv[5], "veloce");      /* tastiera: il prossimo tasto non aspetta la fine del disegno */
+  int riq = (argc == 5 || veloce) && !strcmp(argv[1], "--riquadro"), x = 0;
   if (riq) { x = atoi(argv[3]); y = atoi(argv[4]); if (x < 0 || y < 0) return 2; }
   if (!pieno && !riq && y <= 0) { fputs("uso: fbink --pieno FILE | --striscia FILE Y\n", stderr); return 2; }
   int w = 0, h = 0;
@@ -79,7 +80,7 @@ int main(int argc, char **argv) {
     free(t);
   }
   if (fbink_print_raw_data(fd, px, w, h, (size_t) w * (size_t) h, (short) x, (short) y, &c) < 0) { fputs("disegno fallito\n", stderr); goto fine; }
-  fbink_wait_for_complete(fd, LAST_MARKER); /* se scade non importa: il disegno e' gia' partito */
+  if (!veloce) fbink_wait_for_complete(fd, LAST_MARKER); /* se scade non importa: il disegno e' gia' partito */
   rv = 0;
 fine:
   free(px);

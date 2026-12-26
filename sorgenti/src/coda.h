@@ -26,5 +26,6 @@ void coda_esito(coda *c, const coda_voce *v, int esito);
 int  coda_fondi(const coda *c, kd_item *it, int n, int max, int oggi); /* segna o aggiunge le fatte; ritorna il nuovo n */
 void coda_verifica(coda *c, const kd_item *it, int n);       /* dopo uno scaricamento riuscito (elenco Todoist grezzo) */
 bool coda_incerte(const coda *c);
+void coda_rinomina(coda *c, const char *id, const char *nuovo);   /* voce creata dal Kobo: arriva l'id vero; nuovo "" = mai creata, si dimentica */
 int  coda_salva(coda *c, coda_scrivi w);
 #endif
