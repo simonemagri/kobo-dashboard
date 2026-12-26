@@ -640,7 +640,7 @@ static int disegna(bool tocco) {
   kd_config c = C;
   if (vista_tocco >= 0) c.view = (kd_view) vista_tocco;
   static bool fermo;                     /* resta vero finche' non c'e' un ridisegno completo, altrimenti le righe salterebbero */
-  if (c.view == VIEW_SCRIVI) tocco = fermo = false;
+  if (c.view == VIEW_SCRIVI || c.view == VIEW_POMODORO) tocco = fermo = false;
   if (tocco) fermo = true;
   kd_render_keep_order(fermo);
   if (kd_render(&M, &c, px)) { pl_log("disegno fallito"); return -1; }
