@@ -28,7 +28,9 @@ void pl_led(bool acceso);                            /* spia di stato */
 int pl_wpa_psk(const char *pass, const char *ssid, size_t ssid_len, uint8_t out[32]);  /* PBKDF2-HMAC-SHA1 4096 giri */
 int pl_wpa_conf(const char *ssid, const char *pass, char *out, size_t n);              /* testo del file; <0 = dati non validi */
 enum { WF_OK = 0, WF_MODULO = 2, WF_NON_TROVATA = 3, WF_PASSWORD = 4, WF_IP = 5, WF_ALTRO = 6 };
-int pl_wifi_on(const char *ssid, const char *pass);
+typedef struct { char ssid[80], pass[80]; } pl_rete;
+int pl_wifi_on(const pl_rete *r, int n);              /* si collega alla prima disponibile; r[0] ha la precedenza */
+int pl_wifi_cerca(void);                              /* scrive PL_TMP/reti.txt */
 void pl_wifi_off(void);
 
 /* Tasto accensione */

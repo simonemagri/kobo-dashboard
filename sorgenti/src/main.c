@@ -5,6 +5,8 @@
 #include "render_ext.h"
 #include "frasi.h"
 #include "modif.h"
+#include "schede.h"
+#include <dirent.h>
 #include "versione.h"
 #include "mbedtls/sha256.h"
 #include "textutil.h"
@@ -26,6 +28,8 @@
 #define F_SPUNTE PL_DIR "/spunte.bin"
 #define F_TENT PL_DIR "/tentativi"
 #define F_MODIF PL_DIR "/modifiche.bin"
+#define F_RETI PL_DIR "/reti.bin"          /* reti aggiunte dal Kobo, con la password: come impostazioni.txt, resta solo sulla scheda */
+#define D_SCHEDE PL_DIR "/schede"
 #define F_CONTI PL_DIR "/conti.bin"       /* pomodori e riepilogo gia' visto */
 #define F_ORARIO PL_DIR "/orario.txt"
 #define F_PROVA PL_DIR "/in_prova"         /* versione appena installata, non ancora vissuta 60 s (vedi run.sh) */
@@ -64,6 +68,20 @@ static int prima_del_lavoro = VIEW_GIORNO;
 static kd_scrivi W;                    /* tastiera: testo che si sta scrivendo */
 static char chi[40];                   /* voce che si sta modificando, "" = nuova */
 static int prima_di_scrivere = VIEW_POI;
+static bool menu;                      /* tendina aperta */
+/* ---- studio ---- */
+static kd_scheda SC[SK_MAX];
+static char SCI[SK_MAX][41];           /* id: e' il nome del file */
+static kd_studio ST = { .s = SC, .aperta = -1, .misura = 1, .primo = -1, .sel = -1 };
+static char *st_testo;                 /* file della scheda aperta */
+static bool st_sporco;                 /* posizione o frasi da scrivere su disco */
+/* ---- reti aggiunte dal Kobo ---- */
+#define RETI_MAX 6
+static struct { char magia[4]; int32_t n; pl_rete v[RETI_MAX]; char prima[80]; uint32_t crc; } RT;   /* prima: l'ultima scelta */
+static kd_rete vicine[10]; static int nvicine;
+static char rete_ora[33], wifi_nota[96];
+static pl_rete prova;                  /* rete da provare con la password appena scritta */
+static bool cerca_reti;
 static modif MF;                       /* voci nuove e modifiche in attesa */
 static bool agg_subito;                /* aggiorna premuto: la versione nuova si installa senza aspettare */
 /* pomodoro: 25 minuti di studio e 5 di pausa, a ripetizione */
@@ -73,7 +91,8 @@ static int minuto = 60;                 /* secondi; piu' corto solo nelle prove 
 #define POMO_S(f) (((f) == 2 ? 5 : 25) * minuto)
 static int mese;                       /* mese del calendario, 0 = in corso */
 static int pagina_poi;                 /* pagina della lista "Poi" */
-static bool standby;                  /* collegamenti sospesi col tasto; non si ricorda allo spegnimento */
+static bool standby;                  /* bloccato col tasto: tutto fermo e il tocco non vale; non si ricorda allo spegnimento */
+static bool scura;                    /* modalita' scura: niente rete da sola, orologio fermo, ma si usa */
 static int luce, luce_prima;             /* livello acceso ora; quello da rimettere uscendo dallo standby */
 static void in_standby(bool si) {
   if (si == standby) return;
@@ -132,6 +151,163 @@ static void cache_scrivi(void) {
   else scritta = D.crc;
 }
 
+static void reti_salva(void) { memcpy(RT.magia, "KDR1", 4); RT.crc = crc32_(&RT, offsetof(__typeof__(RT), crc)); if (pl_write_atomic(F_RETI, &RT, sizeof RT)) pl_log("reti: scrittura fallita"); }
+static void reti_leggi(void) {
+  char b[512];
+  static __typeof__(RT) t;
+  FILE *f = fopen(pl_path(b, sizeof b, F_RETI), "rbe");
+  if (f && fread(&t, 1, sizeof t, f) == sizeof t && !memcmp(t.magia, "KDR1", 4) && t.crc == crc32_(&t, offsetof(__typeof__(RT), crc)) && t.n >= 0 && t.n <= RETI_MAX) {
+    RT = t; RT.prima[79] = 0;
+    for (int i = 0; i < RT.n; i++) RT.v[i].ssid[79] = RT.v[i].pass[79] = 0;
+  }
+  if (f) fclose(f);
+}
+/* le reti conosciute: prima l'ultima scelta, poi quella delle impostazioni, poi le altre */
+static int reti_note(pl_rete *o) {
+  int n = 0;
+  bool casa = true;
+  for (int i = 0; i < RT.n; i++) if (!strcmp(RT.v[i].ssid, C.wifi_ssid)) casa = false;      /* password di casa riscritta dal Kobo */
+  if (casa && C.wifi_ssid[0]) { snprintf(o[n].ssid, sizeof o[n].ssid, "%s", C.wifi_ssid); snprintf(o[n].pass, sizeof o[n].pass, "%s", C.wifi_pass); n++; }
+  for (int i = 0; i < RT.n; i++) o[n++] = RT.v[i];
+  for (int i = 1; i < n; i++) if (!strcmp(o[i].ssid, RT.prima)) { pl_rete t = o[i]; memmove(&o[1], &o[0], (size_t) i * sizeof *o); o[0] = t; break; }
+  return n;
+}
+static void rete_nota(const pl_rete *r) {     /* ha funzionato: si ricorda e ha la precedenza */
+  int i = 0;
+  while (i < RT.n && strcmp(RT.v[i].ssid, r->ssid)) i++;
+  bool casa = !strcmp(r->ssid, C.wifi_ssid) && !strcmp(r->pass, C.wifi_pass);
+  if (i == RT.n && !casa) { if (RT.n == RETI_MAX) { memmove(&RT.v[0], &RT.v[1], sizeof RT.v[0] * (RETI_MAX - 1)); i--; } else RT.n++; }
+  if (i < RT.n) RT.v[i] = *r;
+  strcpy(RT.prima, r->ssid);
+  reti_salva();
+}
+static void rete_leggi(void) {                /* a quale siamo collegati, lo scrive wifi-on.sh */
+  char b[512], r[100] = "";
+  FILE *f = fopen(pl_path(b, sizeof b, PL_TMP "/rete"), "re");
+  if (f) { if (!fgets(r, sizeof r, f)) r[0] = 0; fclose(f); }
+  r[strcspn(r, "\n")] = 0;
+  char riga[200];
+  kd_rete k[1];
+  snprintf(riga, sizeof riga, "00:00:00:00:00:00\t2412\t-50\t\t%s", r);   /* stesse regole per gli accenti */
+  if (r[0] && sk_reti(riga, k, 1) == 1) strcpy(rete_ora, k[0].nome);
+}
+
+/* ---- schede sul disco: ID.txt (prima riga JSON), ID.seg (posizione e frasi), ID.nuova = appena arrivata ---- */
+static char *file_leggi(const char *p, size_t max, size_t *len) {
+  char b[512];
+  FILE *f = fopen(pl_path(b, sizeof b, p), "rbe");
+  if (!f) return NULL;
+  char *t = malloc(max + 1);
+  size_t n = t ? fread(t, 1, max, f) : 0;
+  fclose(f);
+  if (t) t[n] = 0;
+  if (len) *len = n;
+  return t;
+}
+typedef struct { char magia[4]; int32_t parola, misura, ns; kd_segno s[SEGNI_MAX]; uint32_t crc; } seg_file;
+static bool seg_leggi(const char *id, seg_file *g) {
+  char p[120], b[512];
+  snprintf(p, sizeof p, D_SCHEDE "/%s.seg", id);
+  FILE *f = fopen(pl_path(b, sizeof b, p), "rbe");
+  bool ok = f && fread(g, 1, sizeof *g, f) == sizeof *g && !memcmp(g->magia, "KDG1", 4) && g->crc == crc32_(g, offsetof(seg_file, crc)) && g->ns >= 0 && g->ns <= SEGNI_MAX;
+  if (f) fclose(f);
+  if (!ok) { memset(g, 0, sizeof *g); g->misura = -1; }
+  for (int i = 0; i < g->ns; i++) g->s[i].nota[sizeof g->s[i].nota - 1] = 0;
+  return ok;
+}
+static void seg_scrivi(const char *id, seg_file *g) {
+  char p[120];
+  memcpy(g->magia, "KDG1", 4);
+  g->crc = crc32_(g, offsetof(seg_file, crc));
+  snprintf(p, sizeof p, D_SCHEDE "/%s.seg", id);
+  if (pl_write_atomic(p, g, sizeof *g)) pl_log("scheda: frasi non salvate (disco pieno?)");
+}
+static void studio_salva(void) {
+  if (!st_sporco || ST.aperta < 0 || ST.aperta >= ST.n || !st_testo) return;
+  static seg_file g;
+  memset(&g, 0, sizeof g);
+  g.parola = ST.parola; g.misura = ST.misura; g.ns = ST.ns;
+  memcpy(g.s, ST.segni, sizeof g.s);
+  seg_scrivi(SCI[ST.aperta], &g);
+  st_sporco = false;
+}
+static bool scheda_apri(int i) {
+  char p[120];
+  static seg_file g;
+  studio_salva();
+  if (i < 0 || i >= ST.n) return false;
+  snprintf(p, sizeof p, D_SCHEDE "/%s.txt", SCI[i]);
+  char *t = file_leggi(p, SK_BYTE + 4096, NULL);
+  sk_testa h;
+  const char *x;
+  if (!t || !sk_leggi_testa(t, &h, &x)) { free(t); return false; }
+  for (int k = 0; k < ST.n; k++) SC[k].testo = "";
+  free(st_testo);
+  st_testo = t; SC[i].testo = x;
+  kd_leggi_scorda();
+  if (seg_leggi(SCI[i], &g) && g.misura >= 0 && g.misura < 3) ST.misura = g.misura;
+  ST.parola = g.parola; ST.ns = g.ns;
+  memcpy(ST.segni, g.s, sizeof g.s);
+  SC[i].segni = ST.ns;
+  st_sporco = false;
+  return true;
+}
+/* all'avvio e dopo ogni scaricamento: mette al loro posto le schede arrivate e rilegge l'elenco */
+static void schede_leggi(void) {
+  char b[512], p[120], q[120], aperta_id[41] = "";
+  static seg_file g;
+  studio_salva();
+  if (ST.aperta >= 0 && ST.aperta < ST.n) strcpy(aperta_id, SCI[ST.aperta]);
+  int vecchia = ST.aperta;
+  DIR *d = opendir(pl_path(b, sizeof b, D_SCHEDE));
+  ST.n = 0;
+  for (int giro = 0; d && giro < 2; giro++) {
+    rewinddir(d);
+    for (struct dirent *e; (e = readdir(d));) {
+      const char *c = strrchr(e->d_name, '.');
+      if (!c || c - e->d_name > 40 || c == e->d_name) continue;
+      char id[41];
+      snprintf(id, sizeof id, "%.*s", (int) (c - e->d_name), e->d_name);
+      if (!giro && !strcmp(c, ".nuova")) {
+        snprintf(p, sizeof p, D_SCHEDE "/%s.nuova", id);
+        snprintf(q, sizeof q, D_SCHEDE "/%s.txt", id);
+        char *n = file_leggi(p, SK_BYTE + 4096, NULL), *v = file_leggi(q, SK_BYTE + 4096, NULL);
+        sk_testa hn, hv;
+        const char *xn, *xv;
+        bool ok = n && sk_leggi_testa(n, &hn, &xn);
+        if (ok && v && sk_leggi_testa(v, &hv, &xv) && seg_leggi(id, &g) && strcmp(xn, xv)) {     /* testo cambiato: le frasi si ritrovano una per una */
+          int prima = g.ns;
+          g.ns = kd_riporta(xv, xn, g.s, g.ns);
+          if (g.ns != prima) pl_log("scheda aggiornata: %d frasi su %d ritrovate", (int) g.ns, prima);
+          seg_scrivi(id, &g);
+        }
+        free(n); free(v);
+        char b2[512];
+        if (!ok) unlink(pl_path(b, sizeof b, p));
+        else if (rename(pl_path(b, sizeof b, p), pl_path(b2, sizeof b2, q))) { unlink(b2); if (rename(b, b2)) pl_log("scheda: non riesco a metterla al suo posto"); }
+      }
+      if (giro && !strcmp(c, ".txt") && ST.n < SK_MAX) {
+        snprintf(p, sizeof p, D_SCHEDE "/%s.txt", id);
+        char *t = file_leggi(p, 2100, NULL);
+        sk_testa h;
+        if (t && sk_leggi_testa(t, &h, NULL)) {
+          int i = ST.n++;
+          while (i > 0 && (strcmp(SC[i - 1].materia, h.materia) > 0 || (!strcmp(SC[i - 1].materia, h.materia) && strcmp(SC[i - 1].titolo, h.titolo) > 0))) { SC[i] = SC[i - 1]; memcpy(SCI[i], SCI[i - 1], sizeof SCI[0]); i--; }
+          strcpy(SC[i].materia, h.materia); strcpy(SC[i].titolo, h.titolo); SC[i].testo = "";
+          strcpy(SCI[i], id);
+          seg_leggi(id, &g);
+          SC[i].segni = g.ns;
+        }
+        free(t);
+      }
+    }
+  }
+  if (d) closedir(d);
+  ST.aperta = -1;
+  for (int i = 0; aperta_id[0] && i < ST.n; i++) if (!strcmp(SCI[i], aperta_id)) ST.aperta = i;
+  if (ST.aperta >= 0 && st_testo) { ST.sel = ST.primo = -1; scheda_apri(ST.aperta); }
+  else if (vecchia >= 0 && ST.aperta < 0 && (vista_tocco == VIEW_LEGGI || vista_tocco == VIEW_SCHEDE || vista_tocco == VIEW_SEGNI)) vista_tocco = VIEW_STUDIO;
+}
 static void carica_config(void) {
   char b[512];
   kd_config_defaults(&C);
@@ -171,6 +347,8 @@ static void codifica(char *o, size_t n, const char *s) {
   }
   o[k] = 0;
 }
+static sk_raccolta RA;
+static void pezzo(const char *id, const char *d) { sk_aggiungi(&RA, id, d); }
 static esito scarica_todoist(void) {
   char cur[512] = "", enc[1600], url[1800], nome[24];
   kd_item *pag = malloc(sizeof(kd_item) * KD_MAX_ITEMS);
@@ -179,6 +357,8 @@ static esito scarica_todoist(void) {
   esito e = ES_OK;
   N->cfg_json[0] = 0;
   memset(&kd_orario_letto, 0, sizeof kd_orario_letto);
+  sk_vuota(&RA);
+  kd_scheda_qui = pezzo;
   do {
     kd_resp r;
     codifica(enc, sizeof enc, cur);
@@ -200,6 +380,40 @@ static esito scarica_todoist(void) {
   free(pag);
   N->n[0] = n;
   return e;
+}
+/* ---- schede arrivate dal Piano di studi: si salvano, poi l'attivita' che le portava si completa. Gira nel figlio ---- */
+static int invia_spunta(const coda_voce *v);
+static void schede_scrivi(void) {
+  char p[120], b[512];
+  for (int i = 0; i < RA.n; i++) {
+    bool prima = true;
+    for (int j = 0; j < i; j++) if (!strcmp(RA.p[j].t.id, RA.p[i].t.id)) prima = false;
+    if (!prima) continue;
+    sk_testa t, h;
+    char *f = sk_unisci(&RA, RA.p[i].t.id, &t);
+    if (!f) { pl_log("scheda: mancano dei pezzi, aspetto"); continue; }
+    bool ok = false;
+    static const char *const EST[] = { "nuova", "txt" };
+    for (int k = 0; k < 2 && !ok; k++) {                    /* gia' presa la volta scorsa, ma la spunta non era partita? */
+      snprintf(p, sizeof p, D_SCHEDE "/%s.%s", t.id, EST[k]);
+      char *v = file_leggi(p, 2100, NULL);
+      ok = v && sk_leggi_testa(v, &h, NULL) && h.inviata >= t.inviata && t.inviata;
+      free(v);
+    }
+    if (!ok) {
+      mkdir(pl_path(b, sizeof b, D_SCHEDE), 0755);
+      snprintf(p, sizeof p, D_SCHEDE "/%s.nuova", t.id);
+      ok = !pl_write_atomic(p, f, strlen(f));
+      pl_log(ok ? "scheda ricevuta, %d byte" : "scheda non salvata (disco pieno?), %d byte", (int) strlen(f));
+    }
+    free(f);
+    if (ok) for (int j = 0; j < RA.n; j++) if (!strcmp(RA.p[j].t.id, t.id) && RA.p[j].t.inviata <= t.inviata) {
+      coda_voce v = { .op = OP_CHIUDI };
+      strcpy(v.id, RA.p[j].attivita);
+      invia_spunta(&v);
+    }
+  }
+  sk_vuota(&RA);
 }
 static bool scarica_meteo(void) {
   char u[400];
@@ -412,10 +626,24 @@ static void aggiorna_programma(void) {
   snprintf(riga, sizeof riga, "%d\n", n);
   if (!pl_write_atomic(NUOVO "/sha256.txt", somme, strlen(somme)) && !pl_write_atomic(NUOVO "/pronto", riga, strlen(riga))) pl_log("versione %d scaricata", n);
 }
+/* legge l'elenco lasciato dalla ricerca */
+static void reti_trovate(void) {
+  char *t = file_leggi(PL_TMP "/reti.txt", 65536, NULL);
+  nvicine = t ? sk_reti(t, vicine, 8) : 0;
+  free(t);
+  pl_rete R[RETI_MAX + 1];
+  int n = reti_note(R);
+  for (int i = 0; i < nvicine; i++) for (int k = 0; k < n; k++) if (!strcmp(vicine[i].nome, R[k].ssid)) vicine[i].nota = true;
+  memset(R, 0, sizeof R);
+  snprintf(wifi_nota, sizeof wifi_nota, "%s", nvicine ? "" : "Nessuna rete a 2,4 GHz qui vicino");
+}
 static bool rispondi(int fd, const risposta *r) { return write(fd, r, sizeof *r) == (ssize_t) sizeof *r; }
-static esito in_rete(int fd, const coda_voce *v, int nv, const mod_voce *mv, int nm, bool tutto) {
+static esito in_rete(int fd, const coda_voce *v, int nv, const mod_voce *mv, int nm, bool tutto, const pl_rete *nuova) {
   int64_t t0 = pl_mono();
-  int w = pl_wifi_on(C.wifi_ssid, C.wifi_pass), fatte = 0;
+  pl_rete R[RETI_MAX + 1];
+  int nr = nuova ? 1 : reti_note(R);
+  int w = pl_wifi_on(nuova ? nuova : R, nr), fatte = 0;
+  memset(R, 0, sizeof R);
   esito e = w == WF_OK ? ES_OK : w == WF_MODULO ? ES_MODULO : w == WF_NON_TROVATA ? ES_NONTROVATA : w == WF_PASSWORD ? ES_PASSWORD : w == WF_IP ? ES_IP : ES_ALTRO;
   if (e == ES_OK && (tutto || !ora_ok(time(NULL))) && !pl_fake() && !kd_time_sync()) {
     char *a[] = { "hwclock", "-w", "-u", NULL };
@@ -450,6 +678,7 @@ static esito in_rete(int fd, const coda_voce *v, int nv, const mod_voce *mv, int
       D.agg = time(NULL);
       carica_config();
     }
+    if (e == ES_OK) schede_scrivi();
     if (e == ES_OK) scarica_completate();
     if (C.show_meteo) scarica_meteo();
     if (N) scarica_ics(data_locale(time(NULL), NULL));
@@ -461,7 +690,7 @@ static esito in_rete(int fd, const coda_voce *v, int nv, const mod_voce *mv, int
   pl_log("%s: %s, %d s, %d attivita', batteria %d, spunte %d/%d", tutto ? "aggiornamento" : "invio spunte", nomi[e], (int) (pl_mono() - t0), (int) D.n[0], pl_battery(), fatte, nv);
   return e;
 }
-static struct { pid_t pid; int fd; bool tutto; int64_t t0; size_t pieni; uint8_t buf[sizeof(risposta)]; coda_voce v[CODA_MAX]; int nv; mod_voce mv[MOD_MAX]; int nm; bool finito; esito e; } FI = { .pid = -1, .fd = -1 };
+static struct { pid_t pid; int fd; bool tutto; int64_t t0; size_t pieni; uint8_t buf[sizeof(risposta)]; coda_voce v[CODA_MAX]; int nv; mod_voce mv[MOD_MAX]; int nm; int modo; bool finito; esito e; } FI = { .pid = -1, .fd = -1 };
 static int scrivi_spunte(const void *p, size_t n) { return pl_write_atomic(F_SPUNTE, p, n); }
 static void salva_spunte(void) { if (coda_salva(&S, scrivi_spunte)) pl_log("spunte: scrittura fallita (disco pieno?)"); }
 static int scrivi_modif(const void *p, size_t n) { return pl_write_atomic(F_MODIF, p, n); }
@@ -469,12 +698,17 @@ static void salva_modif(void) { if (mod_salva(&MF, scrivi_modif)) pl_log("modifi
 static int in_attesa(void) { return coda_attesa(&S) + mod_attesa(&MF); }
 static void segno_vita(void);
 static int disegna(bool tocco);
-static bool figlio_parti(bool tutto) {
+/* modo: 0 normale, 1 cerca le reti vicine, 2 prova una rete nuova (e se va scarica tutto) */
+static bool figlio_parti(bool tutto, int modo) {
   int p[2];
   if (FI.pid > 0 || pipe2(p, O_CLOEXEC)) return false;
+  FI.modo = modo;
+  FI.nv = FI.nm = 0;
+  if (!modo) {
   FI.nv = coda_prendi(&S, FI.v, CODA_MAX);
   FI.nm = mod_prendi(&MF, FI.mv, MOD_MAX);
   if (FI.nm) salva_modif();
+  }
   if (FI.nv) salva_spunte();             /* "in invio" sul disco PRIMA di inviare */
   pid_t f = fork();
   if (f < 0) {
@@ -488,7 +722,8 @@ static bool figlio_parti(bool tutto) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);    /* mai un figlio orfano che usa il Wi-Fi del programma ripartito */
     alarm(tutto ? 900 : 600);
     risposta r = { .tipo = 2 };
-    r.esito = (uint8_t) in_rete(p[1], FI.v, FI.nv, FI.mv, FI.nm, tutto);
+    if (modo == 1) { r.esito = (uint8_t) pl_wifi_cerca(); pl_wifi_off(); }
+    else r.esito = (uint8_t) in_rete(p[1], FI.v, FI.nv, FI.mv, FI.nm, tutto, modo == 2 ? &prova : NULL);
     rispondi(p[1], &r);
     _exit(0);
   }
@@ -545,12 +780,21 @@ static bool figlio_leggi(void) {
     pl_wifi_off();
   }
   FI.pid = -1; FI.fd = -1;
+  if (FI.modo == 1) { reti_trovate(); return true; }
+  if (FI.modo == 2) {
+    bool va = FI.e == ES_OK || FI.e == ES_SERVER || FI.e == ES_TOKEN;                             /* il Wi-Fi c'e', il resto e' un altro discorso */
+    if (va) { rete_nota(&prova); snprintf(rete_ora, sizeof rete_ora, "%.32s", prova.ssid); snprintf(wifi_nota, sizeof wifi_nota, "Collegato a %.32s", prova.ssid); }
+    else snprintf(wifi_nota, sizeof wifi_nota, "%s", FI.e == ES_PASSWORD ? "Password sbagliata: riprova" : FI.e == ES_NONTROVATA ? "Rete non trovata: \xC3\xA8 troppo lontana?" : FI.e == ES_IP ? "Collegato, ma la rete non risponde" : "Collegamento non riuscito: riprova");
+    memset(&prova, 0, sizeof prova);
+    if (!va) return true;                /* restano valide le reti di prima */
+  }
+  if (FI.e == ES_OK) rete_leggi();
   if (FI.tutto || FI.e != ES_OK) {
     if (FI.e == ES_OK) falliti = 0; else falliti++;
     pwd_falliti = FI.e == ES_PASSWORD ? pwd_falliti + 1 : 0;
     ultimo = FI.e;
   }
-  if (FI.tutto) { cache_leggi(F_CACHE_TMP); carica_config(); dati_nuovi = true; }
+  if (FI.tutto) { cache_leggi(F_CACHE_TMP); carica_config(); schede_leggi(); dati_nuovi = true; }
   if (FI.tutto && FI.e == ES_OK) { int n0 = MF.n; mod_pulisci(&MF); if (MF.n != n0) salva_modif(); }
   if (FI.tutto && FI.e == ES_OK && coda_incerte(&S)) { coda_verifica(&S, D.v[0], D.n[0]); salva_spunte(); }
   return true;
@@ -602,9 +846,13 @@ static int modello(kd_model *m, kd_item *tt) {
     struct tm tm;
     if (localtime_r(&a, &tm)) strftime(m->updated, sizeof m->updated, "%H:%M", &tm);
   }
-  m->battery = pl_battery();
+  static int bat_vista = -1;                /* in standby la percentuale resta ferma: un ridisegno in meno */
   m->charging = pl_in_carica();
-  m->standby = standby;
+  static int riposo;
+  if ((!standby && !scura) || m->charging || bat_vista < 0 || riposo != standby + 2 * scura) bat_vista = pl_battery();
+  riposo = standby + 2 * scura;
+  m->battery = bat_vista;
+  m->standby = standby; m->scura = scura;
   m->busy = FI.pid > 0 && FI.tutto;
   m->light = luce;
   strcpy(m->version, KDASH_NOME);
@@ -622,6 +870,11 @@ static int modello(kd_model *m, kd_item *tt) {
     }
   }
   m->scrivi = W;
+  m->studio = &ST;
+  m->menu = menu;
+  memcpy(m->reti, vicine, sizeof vicine); m->nreti = nvicine;
+  snprintf(m->rete, sizeof m->rete, "%s", vista_tocco == VIEW_SCRIVI && W.modo == SCRIVI_WIFI ? prova.ssid : rete_ora[0] ? rete_ora : C.wifi_ssid);
+  snprintf(m->wifi_nota, sizeof m->wifi_nota, "%s", wifi_nota);
   m->aperto = -1;
   for (int i = 0; aperto[0] && i < n; i++) if (!strcmp(tt[i].id, aperto)) m->aperto = i;
   int64_t rs = !P.fase ? POMO_S(1) : P.fermo ? P.resta : P.fine - pl_mono();
@@ -634,13 +887,13 @@ static int modello(kd_model *m, kd_item *tt) {
 /* 0 fatto o niente da fare, -1 schermo non aggiornato. tocco = dopo una spunta: righe ferme e solo il riquadro cambiato. */
 static int disegna(bool tocco) {
   int oggi = modello(&M, tutti);
-  if (oggi != giorno_vista) { giorno_vista = oggi; if (vista_tocco != VIEW_POMODORO && vista_tocco != VIEW_SCRIVI) vista_tocco = -1; }
+  if (oggi != giorno_vista) { giorno_vista = oggi; if (vista_tocco != VIEW_POMODORO && vista_tocco != VIEW_SCRIVI && vista_tocco != VIEW_LEGGI) vista_tocco = -1; }
   kd_render_page(pagina_poi);
   kd_render_month(mese);
   kd_config c = C;
   if (vista_tocco >= 0) c.view = (kd_view) vista_tocco;
   static bool fermo;                     /* resta vero finche' non c'e' un ridisegno completo, altrimenti le righe salterebbero */
-  if (c.view == VIEW_SCRIVI || c.view == VIEW_POMODORO) tocco = fermo = false;
+  if (c.view == VIEW_SCRIVI || c.view == VIEW_POMODORO || c.view == VIEW_LEGGI) tocco = fermo = false;
   if (tocco) fermo = true;
   kd_render_keep_order(fermo);
   if (kd_render(&M, &c, px)) { pl_log("disegno fallito"); return -1; }
@@ -650,7 +903,9 @@ static int disegna(bool tocco) {
   static int leggeri;
   bool leggero = false;
   static int vista_prima = -1;
-  const bool scrivo = c.view == VIEW_SCRIVI && vista_prima == VIEW_SCRIVI;
+  static bool menu_prima;
+  const bool scrivo = c.view == VIEW_SCRIVI && vista_prima == VIEW_SCRIVI, leggo = c.view == VIEW_LEGGI && vista_prima == VIEW_LEGGI && !menu_prima && leggeri < 7, tendo = M.menu;
+  menu_prima = M.menu;
   vista_prima = (int) c.view;
   if (diverso && ho_mostrato && oggi == giorno_pieno && !tocco) {
     /* il pomodoro no: ogni minuto un ridisegno completo, altrimenti sotto il numero nuovo si vede ancora quello vecchio */
@@ -665,6 +920,7 @@ static int disegna(bool tocco) {
     }
     if (leggero) pieno = false;
   }
+  if ((leggo || tendo) && diverso && ho_mostrato) { leggero = true; pieno = false; }      /* pagine: lampeggio una volta ogni tanto. Tendina: compare in un colpo */
   if (scrivo && diverso && ho_mostrato && !fermo) { leggero = true; pieno = false; }     /* tastiera: mai lampeggi mentre si scrive */
   if (pieno && fermo) {
     fermo = false;
@@ -697,6 +953,8 @@ static int disegna(bool tocco) {
   if (!pieno && (tocco || scrivo)) return 0;          /* il piede puo' aspettare */
   static int vista_su = -1;              /* una pagina rimasta ferma piu' di un minuto lascia l'ombra */
   static int64_t da;
+  static bool scuro_prima;
+  if (pieno && (M.standby || M.scura) != scuro_prima) { scuro_prima = M.standby || M.scura; pulizia = true; }
   if (pieno && (oggi != giorno_pieno || (vista_su != (int) c.view && pl_mono() - da > 60))) pulizia = true;
   if (pl_show(px, pieno ? pulizia ? 2 : 1 : 0)) return -1;
   if (pieno) { pulizia = false; if (vista_su != (int) c.view) { vista_su = (int) c.view; da = pl_mono(); } }
@@ -725,6 +983,18 @@ static void salva_testo(void) {
   const kd_item *it = NULL;
   for (int i = 0; chi[0] && i < M.n; i++) if (!strcmp(tutti[i].id, chi)) it = &tutti[i];
   int torna = prima_di_scrivere;
+  if (W.modo == SCRIVI_WIFI) {
+    snprintf(prova.pass, sizeof prova.pass, "%s", W.testo);
+    memset(&W, 0, sizeof W);
+    snprintf(wifi_nota, sizeof wifi_nota, "Mi collego a %.32s\xE2\x80\xA6", prova.ssid);
+    vista_tocco = VIEW_WIFI;
+    return;
+  }
+  if (W.modo == SCRIVI_APPUNTO) {
+    if (ST.sel >= 0 && ST.sel < ST.ns) { snprintf(ST.segni[ST.sel].nota, sizeof ST.segni[0].nota, "%.*s", (int) sizeof ST.segni[0].nota - 1, W.testo); st_sporco = true; studio_salva(); }
+    vista_tocco = VIEW_LEGGI;
+    return;
+  }
   if (chi[0] && !it) pl_log("la voce da modificare non c'e' piu'");
   else if (W.modo == SCRIVI_NUOVA || W.modo == SCRIVI_MODIFICA) {
     if (!n) return;
@@ -765,6 +1035,7 @@ static void salva_testo(void) {
 static int tocchi(void) {
   int x, y, es = 0;
   bool tasti = false;                    /* tasti premuti ma non ancora disegnati: si disegna quando non ce ne sono altri in fila */
+  if (standby) { while (pl_tocco(&x, &y)) {} return 0; }         /* bloccato: si riapre solo col tasto */
   while (pl_tocco(&x, &y)) {
     ultimo_tocco = pl_mono();
     if (M.message[0] && vista_tocco != VIEW_POMODORO) { es = 3; continue; }                       /* schermata di avviso: toccare = riprova */
@@ -772,7 +1043,54 @@ static int tocchi(void) {
     int n = kd_hits(h, 64);
     for (int i = 0; i < n; i++) {
       if (x < h[i].x || y < h[i].y || x >= h[i].x + h[i].w || y >= h[i].y + h[i].h) continue;
-      if (h[i].action == HIT_TASK && h[i].item >= 0 && h[i].item < M.n) {
+      const int az = h[i].action;
+      if (menu && az != HIT_LUCE && az != HIT_REFRESH) { menu = false; es = 2; if (az == HIT_VIEW_POMODORO || az == HIT_VIEW_WIFI || az == HIT_STUDIO) pagina_poi = 0; }
+      if (az == HIT_MENU) { menu = true; es = 2; }
+      else if (az == HIT_MENU_CHIUDI) es = 2;
+      else if (az == HIT_STANDBY) return 4;
+      else if (az == HIT_SCURO) {
+        scura = !scura; pulizia = true;
+        if (scura) { memset(&P, 0, sizeof P); studio_salva(); }
+        pl_log(scura ? "modalita' scura" : "modalita' chiara");
+        disegna(false);
+        return scura ? 0 : 3;
+      }
+      else if (az == HIT_VIEW_WIFI) { vista_tocco = VIEW_WIFI; nvicine = 0; wifi_nota[0] = 0; cerca_reti = true; in_standby(false); es = 2; }
+      else if (az == HIT_RETE && h[i].item >= 0 && h[i].item < nvicine && !prova.ssid[0]) {
+        const kd_rete *r = &vicine[h[i].item];
+        pl_rete R[RETI_MAX + 1];
+        int n = reti_note(R), k = 0;
+        while (k < n && strcmp(R[k].ssid, r->nome)) k++;
+        if (r->azienda) snprintf(wifi_nota, sizeof wifi_nota, "Questa rete vuole utente e password: non posso");
+        else {
+          strcpy(prova.ssid, r->nome); prova.pass[0] = 0;
+          if (k < n && !strstr(wifi_nota, "sbagliata")) prova = R[k];                             /* gia' salvata: si ricollega senza chiedere */
+          if (r->chiusa && !prova.pass[0]) { kd_scrivi_apri(&W, SCRIVI_WIFI, ""); chi[0] = 0; prima_di_scrivere = VIEW_WIFI; vista_tocco = VIEW_SCRIVI; }
+          else snprintf(wifi_nota, sizeof wifi_nota, "Mi collego a %.32s\xE2\x80\xA6", prova.ssid);
+        }
+        memset(R, 0, sizeof R);
+        es = 2;
+      }
+      else if (az >= HIT_STUDIO && az <= HIT_INDIETRO) {
+        const int prima = vista_tocco;
+        if (az == HIT_SCHEDA && !scheda_apri(h[i].item)) { pl_log("scheda illeggibile"); break; }
+        if (az == HIT_LEGGI && h[i].item == LEGGI_NOTA) {
+          if (ST.sel < 0 || ST.sel >= ST.ns) break;
+          kd_scrivi_apri(&W, SCRIVI_APPUNTO, ST.segni[ST.sel].nota); chi[0] = 0; prima_di_scrivere = VIEW_LEGGI; vista_tocco = VIEW_SCRIVI;
+        } else {
+          const int p0 = ST.parola, n0 = ST.ns, m0 = ST.misura;
+          kd_segno u0 = ST.ns ? ST.segni[ST.ns - 1] : (kd_segno) { 0 };
+          vista_tocco = kd_studio_tocca(&ST, prima, az, h[i].item, x, y);
+          if (prima == VIEW_LEGGI && (p0 != ST.parola || n0 != ST.ns || m0 != ST.misura || (ST.ns && memcmp(&u0, &ST.segni[ST.ns - 1], sizeof u0)))) st_sporco = true;
+          if (az == HIT_SEGNO) st_sporco = true;
+          if (ST.aperta >= 0 && ST.aperta < ST.n && st_testo && prima == VIEW_LEGGI) SC[ST.aperta].segni = ST.ns;
+          if (n0 != ST.ns || vista_tocco != VIEW_LEGGI) studio_salva();
+          if (vista_tocco != VIEW_LEGGI && az != HIT_INDIETRO) pagina_poi = 0;
+          if (az == HIT_INDIETRO) pagina_poi = 0;
+        }
+        es = 2;
+      }
+      else if (h[i].action == HIT_TASK && h[i].item >= 0 && h[i].item < M.n) {
         if (es == 2) break;                                       /* gli indici sono di una vista gia' cambiata */
         kd_item it = tutti[h[i].item];
         if (coda_tocca(&S, &it, M.today)) {
@@ -816,7 +1134,7 @@ static int tocchi(void) {
         es = 2;
       }
       else if (h[i].action == HIT_SALVA) { salva_testo(); tasti = false; es = 2; }
-      else if (h[i].action == HIT_ANNULLA) { vista_tocco = prima_di_scrivere; tasti = false; es = 2; }
+      else if (h[i].action == HIT_ANNULLA) { memset(&prova, 0, sizeof prova); vista_tocco = prima_di_scrivere; tasti = false; es = 2; }
       else if (h[i].action == HIT_VIEW_POI && vista_tocco == VIEW_LAVORO) { vista_tocco = prima_del_lavoro; es = 2; }
       else if (h[i].action == HIT_RIEPILOGO) { K.rie_visto = M.today; conti_salva(); es = 2; }
       else if (h[i].action == HIT_VIEW_POMODORO) { vista_tocco = VIEW_POMODORO; es = 2; }
@@ -860,6 +1178,7 @@ static bool di_notte(int ora) {
   return C.night_from < C.night_to ? ora >= C.night_from && ora < C.night_to : ora >= C.night_from || ora < C.night_to;
 }
 static int spegni(bool scarica) {
+  studio_salva();
   figlio_ferma();
   pl_log(scarica ? "batteria scarica: mi spengo" : "spegnimento chiesto col tasto");
   pl_light(0);
@@ -878,6 +1197,15 @@ static int spegni(bool scarica) {
   return 10;
 }
 
+static void cambia_standby(void) {
+  in_standby(!standby);
+  if (standby) { memset(&P, 0, sizeof P); studio_salva(); }
+  if (standby) { esito u = ultimo; int f = falliti; figlio_ferma(); ultimo = u; falliti = f; }     /* fermato da noi: non e' un guasto */
+  memset(&prova, 0, sizeof prova);
+  cerca_reti = menu = false;
+  vista_tocco = -1;
+  disegna(false);
+}
 static int ciclo(void) {
   int64_t prossimo = 0, bassa = 0;
   bool subito = false;
@@ -893,8 +1221,9 @@ static int ciclo(void) {
   pl_log("versione %s (%d), avvio: %d ingressi, cache %s, spunte da inviare %d", KDASH_NOME, KDASH_VERS, tasti, D.agg ? "presente" : "vuota", coda_attesa(&S));
   for (;;) {
     alarm(1800);                         /* se qualcosa si blocca il kernel ci chiude e run.sh riparte */
-    if (figlio_leggi()) {
+    if (figlio_leggi() && FI.modo != 1 && !(FI.modo == 2 && !FI.tutto)) {
       int min = falliti > 0 && falliti <= 3 && ATTESE[falliti - 1] < C.every_min ? ATTESE[falliti - 1] : C.every_min;
+      if (FI.tutto && pulizia) menu = false;
       if (FI.tutto && pulizia) ho_mostrato = false;     /* chiesto col tasto: ridisegna pulendo anche se non c'e' niente di nuovo */
       if (FI.tutto) prossimo = pl_mono() + (int64_t) min * 60;
       if (!FI.tutto && FI.e == ES_OK && coda_incerte(&S)) subito = true;
@@ -905,13 +1234,17 @@ static int ciclo(void) {
       else if (riaperta || (FI.e == ES_OK && ultimo > ES_OK)) { subito = true; riaperta = false; }   /* la rete e' tornata, o c'e' da rileggere */
       if (!FI.tutto && FI.e != ES_OK && coda_incerte(&S) && prossimo > pl_mono() + (int64_t) min * 60) prossimo = pl_mono() + (int64_t) min * 60;
     }
-    bool torna = vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || vista_tocco == VIEW_ORARIO || vista_tocco == VIEW_LUCE || vista_tocco == VIEW_LAVORO || (vista_tocco == VIEW_POMODORO && !P.fase);
+    bool torna = vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || vista_tocco == VIEW_ORARIO || vista_tocco == VIEW_LUCE || vista_tocco == VIEW_LAVORO || (vista_tocco == VIEW_WIFI && FI.pid <= 0 && !prova.ssid[0]) || (vista_tocco == VIEW_POMODORO && !P.fase);
     if (P.fase && !P.fermo && pl_mono() >= P.fine) {                                              /* fine di una fase: si passa all'altra */
       if (P.fase == 1) { conti_giorno(); K.oggi++; K.settimana++; conti_salva(); }
       P.fase = P.fase == 1 ? 2 : 1;
       P.fine = pl_mono() + POMO_S(P.fase);
     }
     if (vista_tocco == VIEW_SCRIVI && pl_mono() - ultimo_tocco >= 900) vista_tocco = -1;           /* dimenticata aperta */
+    if ((vista_tocco == VIEW_STUDIO || vista_tocco == VIEW_SCHEDE || vista_tocco == VIEW_SEGNI) && pl_mono() - ultimo_tocco >= 900) vista_tocco = -1;
+    if (vista_tocco == VIEW_LEGGI && pl_mono() - ultimo_tocco >= 3600) vista_tocco = -1;
+    if (st_sporco && (vista_tocco != VIEW_LEGGI || pl_mono() - ultimo_tocco >= 15)) studio_salva();     /* il segno di dove si era arrivati: non a ogni pagina */
+    if (menu && FI.pid <= 0 && pl_mono() - ultimo_tocco >= 60) menu = false;
     if (torna && pl_mono() - ultimo_tocco >= POI_RESTA) { vista_tocco = -1; torna = false; }     /* la lista si richiude da sola */
     if (parziali > 12 && pl_mono() - ultimo_tocco >= 30) ho_mostrato = false;   /* toglie l'alone con un ridisegno completo */
     if (disegna(ho_mostrato && pl_mono() - ultimo_tocco < 5)) {
@@ -941,23 +1274,27 @@ static int ciclo(void) {
       pl_light(0);
       return 11;                         /* run.sh la installa e riparte */
     }
-    if (!cfg_rc && FI.pid <= 0 && !standby) {
-      if (subito || (pl_mono() >= prossimo && !notte)) {
-        if (figlio_parti(true)) {
+    if (FI.pid <= 0 && !standby && cerca_reti) { cerca_reti = false; figlio_parti(false, 1); }
+    else if (FI.pid <= 0 && !standby && prova.ssid[0] && vista_tocco != VIEW_SCRIVI) { if (!figlio_parti(true, 2)) memset(&prova, 0, sizeof prova); }
+    if (!cfg_rc && FI.pid <= 0 && !standby && (vista_tocco != VIEW_WIFI || agg_subito)) {
+      if (subito || (pl_mono() >= prossimo && !notte && !scura)) {
+        if (figlio_parti(true, 0)) {
           subito = false;
-          if (vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO) disegna(true);     /* tasto aggiorna nero mentre scarica */
+          if (vista_tocco == VIEW_POI || vista_tocco == VIEW_METEO || menu) disegna(true);     /* tasto aggiorna nero mentre scarica */
         } else prossimo = pl_mono() + 60;
-      } else if (invio && pl_mono() >= invio) { if (!figlio_parti(false)) invio = pl_mono() + 60; }
+      } else if (invio && !scura && pl_mono() >= invio) { if (!figlio_parti(false, 0)) invio = pl_mono() + 60; }
     }
     if (FI.pid <= 0 && !subito) agg_subito = false;
     int64_t s = FI.pid > 0 || standby ? 300 : prossimo - pl_mono();
     struct tm tm;
     if (s < 1 || s > 300) s = 300;       /* giro leggero: cambio di giorno, fine della notte, batteria */
-    if (FI.pid <= 0 && !standby && invio && invio - pl_mono() < s) s = invio - pl_mono();
+    if (FI.pid <= 0 && !standby && !scura && invio && invio - pl_mono() < s) s = invio - pl_mono();
     if (parziali > 12 && s > 31) s = 31;
     if (bassa && s > 21) s = 21;
+    if (st_sporco && s > 15) s = 15;
+    if (menu && s > 60) s = 60;
     if (torna && s > POI_RESTA - (pl_mono() - ultimo_tocco)) s = POI_RESTA - (pl_mono() - ultimo_tocco);
-    if (localtime_r(&t, &tm) && !standby && ora_ok(t) && (vista_tocco >= 0 ? vista_tocco : (int) C.view) == VIEW_GIORNO && s > 61 - tm.tm_sec) s = 61 - tm.tm_sec;   /* orologio */
+    if (localtime_r(&t, &tm) && !standby && !scura && ora_ok(t) && (vista_tocco >= 0 ? vista_tocco : (int) C.view) == VIEW_GIORNO && s > 61 - tm.tm_sec) s = 61 - tm.tm_sec;   /* orologio */
     if (P.fase && !P.fermo && vista_tocco == VIEW_POMODORO) { int64_t q = (P.fine - pl_mono() - 1) % minuto + 1; if (s > q) s = q; }
     else if (P.fase && !P.fermo && s > P.fine - pl_mono()) s = P.fine - pl_mono();
     if (localtime_r(&t, &tm)) { int m = 86401 - (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec); if (m < s) s = m; }
@@ -969,15 +1306,13 @@ static int ciclo(void) {
     if (k == TASTO_BREVE) {
       if (cfg_rc || M.message[0]) subito = true;                    /* schermata di avviso: riprova */
       else {
-        in_standby(!standby);
-        if (standby) memset(&P, 0, sizeof P);
-        if (standby) { esito u = ultimo; int f = falliti; figlio_ferma(); ultimo = u; falliti = f; } else subito = true;   /* fermato da noi: non e' un guasto */
-        vista_tocco = -1;
-        disegna(false);
+        cambia_standby();
+        if (!standby && !scura) subito = true;
       }
     }
     int q = tocchi();
     if (q == 3) { subito = true; in_standby(false); }
+    if (q == 4) cambia_standby();
     if (in_attesa() && (q == 1 || !invio)) invio = pl_mono() + 6;      /* ogni tocco sposta l'invio di 6 s */
     if (!in_attesa()) invio = 0;
     if (invio && vista_tocco == VIEW_SCRIVI && invio < pl_mono() + 6) invio = pl_mono() + 6;   /* mentre si scrive il Wi-Fi aspetta */
@@ -1045,9 +1380,11 @@ int main(int argc, char **argv) {
   cache_leggi(F_CACHE);
   conti_leggi();
   spunte_leggi();
+  reti_leggi();
   carica_config();
+  schede_leggi();
   if (!once) return ciclo();
-  if (!cfg_rc) { int p[2]; if (pipe2(p, O_CLOEXEC)) return 1; ultimo = in_rete(p[1], NULL, 0, NULL, 0, true); falliti = ultimo != ES_OK; pwd_falliti = ultimo == ES_PASSWORD; }
+  if (!cfg_rc) { int p[2]; if (pipe2(p, O_CLOEXEC)) return 1; ultimo = in_rete(p[1], NULL, 0, NULL, 0, true, NULL); falliti = ultimo != ES_OK; pwd_falliti = ultimo == ES_PASSWORD; }
   modello(&M, tutti);
   return kd_render(&M, &C, px) || !out || kd_write_pgm(out, px, KD_W, KD_H) ? 1 : 0;
 }

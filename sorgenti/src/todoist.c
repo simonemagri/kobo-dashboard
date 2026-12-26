@@ -1,4 +1,5 @@
 #include "textutil.h"
+#include "schede.h"
 #include "../third_party/cJSON/cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +88,7 @@ static void line_value(const char *d, const char *key, char *out, size_t cap) { 
   }
 }
 kd_orario kd_orario_letto;
+void (*kd_scheda_qui)(const char *id, const char *descrizione);
 /* "[Titolo](https://...)" -> "Titolo" */
 static void togli_link(char *s) {
   char *o = s;
@@ -131,7 +133,7 @@ int kd_parse_completate(const char *json, int *cose, int *lavori, char *cursor, 
   const char *nc = str(r, "next_cursor");
   if (cursor && strlen(nc) < cur_len) strcpy(cursor, nc);
   cJSON_ArrayForEach(t, l) {
-    if (!cJSON_IsObject(t)) continue;
+    if (!cJSON_IsObject(t) || sk_e_scheda(str(t, "content"))) continue;
     bool job = false;
     cJSON_ArrayForEach(q, cJSON_GetObjectItemCaseSensitive(t, "labels")) if (cJSON_IsString(q) && kd_ieq(q->valuestring + (q->valuestring[0] == '@'), "lavoro")) job = true;
     ++*(job ? lavori : cose);
@@ -169,6 +171,7 @@ int kd_parse_todoist(const char *json, const char *section_ctx, kd_item *out, in
       }
       continue;
     }
+    if (sk_e_scheda(title)) { const char *q = str(t, "id"); if (kd_scheda_qui) kd_scheda_qui(q, desc); continue; }
     if (kd_ieq(title, "Kobo orario")) { kd_parse_orario(desc, &kd_orario_letto); continue; }
     bool job = false, foto = false, video = false, school = false, app = false, pers = false;
     kd_item it;

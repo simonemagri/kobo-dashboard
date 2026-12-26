@@ -3,13 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 static size_t limite(const kd_scrivi *s) {   /* byte, NUL compreso: quanto entra nel campo di arrivo */
-  static const size_t L[] = { 0, 121, sizeof ((kd_item *)0)->dove, sizeof ((kd_item *)0)->paga, sizeof ((kd_item *)0)->note, sizeof ((kd_item *)0)->title };
-  return s->modo > 0 && s->modo < 6 ? L[s->modo] : 0;
+  static const size_t L[] = { 0, 121, sizeof ((kd_item *)0)->dove, sizeof ((kd_item *)0)->paga, sizeof ((kd_item *)0)->note, sizeof ((kd_item *)0)->title, 64, sizeof ((kd_segno *)0)->nota };
+  return s->modo > 0 && s->modo < 8 ? L[s->modo] : 0;
 }
 /* maiuscola da sola all'inizio e dopo il punto; mai nel compenso */
 static void maiuscola(kd_scrivi *s) {
   size_t n = strlen(s->testo);
-  s->maiusc = s->modo != SCRIVI_PAGA && (!n || (n > 1 && s->testo[n - 1] == ' ' && strchr(".!?", s->testo[n - 2])));
+  s->maiusc = s->modo != SCRIVI_PAGA && s->modo != SCRIVI_WIFI && (!n || (n > 1 && s->testo[n - 1] == ' ' && strchr(".!?", s->testo[n - 2])));
 }
 void kd_scrivi_apri(kd_scrivi *s, int modo, const char *testo) {
   memset(s, 0, sizeof *s);
@@ -38,7 +38,7 @@ bool kd_scrivi_tasto(kd_scrivi *s, int c) {
   if (c < 0x80) { u[0] = (char)c; k = 1; }
   else if (c < 0x800) { u[0] = (char)(0xC0 | c >> 6); u[1] = (char)(0x80 | (c & 63)); k = 2; }
   else { u[0] = (char)(0xE0 | c >> 12); u[1] = (char)(0x80 | (c >> 6 & 63)); u[2] = (char)(0x80 | (c & 63)); k = 3; }
-  if (n + k >= limite(s) || (c == ' ' && (!n || s->testo[n - 1] == ' '))) return false;
+  if (n + k >= limite(s) || (c == ' ' && s->modo != SCRIVI_WIFI && (!n || s->testo[n - 1] == ' '))) return false;
   memcpy(s->testo + n, u, k); s->testo[n + k] = 0;
   maiuscola(s);
   if (c == ' ') s->simboli = false;                       /* come sul telefono: dopo lo spazio tornano le lettere */

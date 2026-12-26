@@ -38,10 +38,12 @@ static uint8_t PIX[KD_W * KD_H];
 static kd_item IT[KD_MAX_ITEMS];
 static kd_model MO;
 static kd_config CO;
+static kd_scheda SC[100];
+static kd_studio ST = { .sel = -1, .primo = -1, .misura = 1 };
 static int32_t HI[64 * 6];
 static int nh, last = -1, loaded;
 static const char *const CN[8] = { "", "foto", "video", "appuntamenti", "lavoro", "personale", "scuola", "fare" };
-static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento", "pomodoro", "lavoro", "scrivi" };
+static const char *const VN[VIEW_N] = { "giorno", "lista", "settimana", "lavori", "mese", "poi", "meteo", "orario", "luce", "spento", "pomodoro", "lavoro", "scrivi", "studio", "schede", "leggi", "segni", "wifi" };
 
 static void str(const cJSON *o, const char *k, char *d, size_t n) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
@@ -92,6 +94,31 @@ API(sim_scrivi) int sim_scrivi(int modo) {
   kd_scrivi_apri(&MO.scrivi, modo, !t ? "" : modo == SCRIVI_DOVE ? t->dove : modo == SCRIVI_PAGA ? t->paga : t->note);
   CO.view = VIEW_SCRIVI; return draw(false);
 }
+API(sim_menu) int sim_menu(int on) { MO.menu = on; return draw(true); }
+/* schede: JSON [{"m":"materia","t":"titolo","x":"testo","k":3}] gia' in ordine di materia */
+API(sim_schede) int sim_schede(const char *p, int len) {
+  static cJSON *tieni; cJSON *o = cJSON_ParseWithLength(p, (size_t)len), *e;
+  if (!cJSON_IsArray(o)) { cJSON_Delete(o); return -1; }
+  kd_leggi_scorda(); cJSON_Delete(tieni); tieni = o; ST.n = 0; ST.s = SC;
+  cJSON_ArrayForEach(e, o) { const cJSON *x = cJSON_GetObjectItemCaseSensitive(e, "x"); if (ST.n >= 100 || !cJSON_IsString(x)) continue; kd_scheda *s = &SC[ST.n++]; str(e, "m", s->materia, sizeof s->materia); str(e, "t", s->titolo, sizeof s->titolo); s->testo = x->valuestring; s->segni = num(e, "k", 0); }
+  MO.studio = ST.n ? &ST : NULL; ST.sel = ST.primo = -1; if (!ST.misura) ST.misura = 1;
+  return ST.n;
+}
+API(sim_studio) int sim_studio(int azione, int item, int x, int y) { int v = kd_studio_tocca(&ST, (int)CO.view, azione, item, x, y); CO.view = (kd_view)v; if (ST.aperta >= 0 && ST.aperta < ST.n) SC[ST.aperta].segni = ST.ns; draw(false); return v; }
+/* stato della scheda aperta: parola, frasi */
+API(sim_segni_azzera) void sim_segni_azzera(int parola) { ST.ns = 0; ST.parola = parola; ST.sel = ST.primo = -1; }
+API(sim_segno_metti) int sim_segno_metti(int a, int b, const char *nota, int n) { if (ST.ns >= SEGNI_MAX || n < 0 || n >= (int)sizeof ST.segni[0].nota) return -1; kd_segno *s = &ST.segni[ST.ns++]; s->a = a; s->b = b; if (n) memcpy(s->nota, nota, (size_t)n); s->nota[n] = 0; return 0; }
+API(sim_segni_n) int sim_segni_n(void) { return ST.ns; }
+API(sim_segno) int sim_segno(int i, int cosa) { return i < 0 || i >= ST.ns ? -1 : cosa == 0 ? ST.segni[i].a : cosa == 1 ? ST.segni[i].b : cosa == 2 ? (int)(intptr_t)ST.segni[i].nota : (int)strlen(ST.segni[i].nota); }
+API(sim_parola) int sim_parola(void) { return ST.parola; }
+API(sim_aperta) int sim_aperta(void) { return ST.aperta; }
+API(sim_appunto) int sim_appunto(int salva) {          /* 0 apre la tastiera sull'appunto della frase scelta, 1 lo salva */
+  if (ST.sel < 0 || ST.sel >= ST.ns) return -1;
+  if (salva) { snprintf(ST.segni[ST.sel].nota, sizeof ST.segni[0].nota, "%s", MO.scrivi.testo); CO.view = VIEW_LEGGI; }
+  else { kd_scrivi_apri(&MO.scrivi, SCRIVI_APPUNTO, ST.segni[ST.sel].nota); CO.view = VIEW_SCRIVI; }
+  return draw(false);
+}
+API(sim_wifi) int sim_wifi(int i) { if (i < 0 || i >= MO.nreti) return -1; snprintf(MO.rete, sizeof MO.rete, "%s", MO.reti[i].nome); kd_scrivi_apri(&MO.scrivi, SCRIVI_WIFI, ""); CO.view = VIEW_SCRIVI; return draw(false); }
 API(sim_modifica) int sim_modifica(int i) {
   if (i < 0 || i >= MO.n) return -1;
   kd_scrivi_voce(&MO.scrivi, &IT[i], MO.today);
@@ -116,8 +143,8 @@ API(sim_render) int sim_render(const char *p, int len) {
   if (!p || len <= 0) return -1;
   cJSON *o = cJSON_ParseWithLength(p, (size_t)len), *a;
   if (!cJSON_IsObject(o)) { cJSON_Delete(o); return -1; }
-  kd_scrivi tieni = MO.scrivi;                                /* i dati nuovi non cancellano quello che si sta scrivendo */
-  memset(&MO, 0, sizeof MO); MO.scrivi = tieni; memset(&CO, 0, sizeof CO); memset(IT, 0, sizeof IT);
+  bool men = MO.menu; kd_scrivi tieni = MO.scrivi;                                /* i dati nuovi non cancellano quello che si sta scrivendo */
+  memset(&MO, 0, sizeof MO); MO.scrivi = tieni; MO.menu = men; if (ST.n) MO.studio = &ST; memset(&CO, 0, sizeof CO); memset(IT, 0, sizeof IT);
   char b[24];
   CO.every_min = 60; CO.text_scale = 1;
   a = cJSON_GetObjectItemCaseSensitive(o, "size"); if (cJSON_IsNumber(a)) CO.text_scale = a->valuedouble;
@@ -128,8 +155,10 @@ API(sim_render) int sim_render(const char *p, int len) {
   else for (int i = 0; i < 8; i++) CO.cat_on[i] = i != CAT_PERSONALE;
   str(o, "place", CO.place, sizeof CO.place); if (!CO.place[0]) strcpy(CO.place, "Ferrara");
   MO.items = IT; MO.today = num(o, "today", 0); MO.battery = num(o, "battery", -1); MO.offline = flag(o, "offline", false);
-  MO.standby = flag(o, "standby", false); MO.busy = flag(o, "busy", false); MO.light = num(o, "light", 0); MO.charging = flag(o, "charging", false); str(o, "ora", MO.ora, sizeof MO.ora); str(o, "frase", MO.frase, sizeof MO.frase); MO.aperto = num(o, "aperto", -1);
+  MO.standby = flag(o, "standby", false); MO.scura = flag(o, "scura", false); MO.busy = flag(o, "busy", false); MO.light = num(o, "light", 0); MO.charging = flag(o, "charging", false); str(o, "ora", MO.ora, sizeof MO.ora); str(o, "frase", MO.frase, sizeof MO.frase); MO.aperto = num(o, "aperto", -1);
   { const cJSON *q = cJSON_GetObjectItemCaseSensitive(o, "riepilogo"); if (cJSON_IsObject(q)) { MO.rie = true; MO.rie_fatte = num(q, "fatte", 0); MO.rie_lavori = num(q, "lavori", 0); MO.rie_pomo = num(q, "pomo", 0); } }
+  str(o, "rete", MO.rete, sizeof MO.rete);
+  { const cJSON *q; cJSON_ArrayForEach(q, cJSON_GetObjectItemCaseSensitive(o, "reti")) if (MO.nreti < 10) { kd_rete *t = &MO.reti[MO.nreti++]; str(q, "n", t->nome, sizeof t->nome); t->segnale = num(q, "s", 2); t->chiusa = flag(q, "c", true); t->azienda = flag(q, "a", false); } }
   str(o, "version", MO.version, sizeof MO.version);
   str(o, "updated", MO.updated, sizeof MO.updated); str(o, "message", MO.message, sizeof MO.message);
   a = cJSON_GetObjectItemCaseSensitive(o, "weather");

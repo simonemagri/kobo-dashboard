@@ -4,6 +4,7 @@
 #include "render_ext.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 /* Lo sfondo delle card nell'anteprima e' #ebebeb. Fra i 16 grigi il piu' vicino e' 0xEE, ma sulla carta
@@ -41,7 +42,14 @@ static void d_wd(char *o, size_t n, int d) { snprintf(o, n, "%.3s %d", GG[wday(d
 
 /* ---------------------------------------------------------------- forme e testo */
 /* angolo continuo: la curva parte prima e si chiude piu' piatta di un arco */
+/* riquadri disegnati, per la versione scura dello standby: 0 card chiara, 1 card nera, 2 bottone nero (scelto) */
+static struct { int x, y, w, h, e, tipo; } RQ[96]; static int nrq;
 static void sq(double x, double y, double w, double h, double r, int col) {
+  if (nrq < 96 && (col == BG || col == 0)) {
+    bool dentro = false;
+    for (int i = 0; i < nrq; i++) dentro |= x >= RQ[i].x && y >= RQ[i].y && x + w <= RQ[i].x + RQ[i].w + 1 && y + h <= RQ[i].y + RQ[i].h + 1;
+    if (!dentro) { RQ[nrq].x = (int)x; RQ[nrq].y = (int)y; RQ[nrq].w = (int)(w + .99); RQ[nrq].h = (int)(h + .99); RQ[nrq].e = (int)(r * 1.3 + 2); RQ[nrq++].tipo = col == BG ? 0 : w > 300 && h > 100 ? 1 : 2; }
+  }
   double e = r * 1.3;
   if (e > w / 2) e = w / 2;
   if (e > h / 2) e = h / 2;
@@ -355,8 +363,9 @@ static void giorno(ctx *c) {
   text(g, M + 34, M + 246, 400, 196, 800, 1, 0);
   const char *ms = MM[t / 100 % 100 - 1];
   double av = W - 40 - 34 - width(g, 196, 800) - 4;
-  if (!c->m->standby && c->m->ora[0]) { snprintf(b, sizeof b, "%.*s", (int)sizeof c->m->ora - 1, c->m->ora); right(b, M + W - 40, M + 76, 46, 600, 0); }
-  if (c->m->standby) { double sw = width("Standby", 28, 600) + 40; sq(M + W - 32 - sw, M + 34, sw, 52, 26, 0); text("Standby", M + W - 12 - sw, M + 70, sw, 28, 600, 1, 255); }
+  const char *stato = c->m->standby ? "Standby" : c->m->scura ? "Offline" : NULL;
+  if (!stato && c->m->ora[0]) { snprintf(b, sizeof b, "%.*s", (int)sizeof c->m->ora - 1, c->m->ora); right(b, M + W - 40, M + 76, 46, 600, 0); }
+  if (stato) { double sw = width(stato, 28, 600) + 40; sq(M + W - 32 - sw, M + 34, sw, 52, 26, 0); text(stato, M + W - 12 - sw, M + 70, sw, 28, 600, 1, 255); }
   right(ms, M + W - 40, M + 246, fit(ms, 38, 26, 500, av), 500, 0x44);
   hit(M, M, M + 290, W, HIT_VIEW_MESE, -1);
   if (k->show_meteo) { meteo(c, M + 504); hit(M + 504, M, M + 290, 480, HIT_VIEW_METEO, -1); }
@@ -379,7 +388,8 @@ static void giorno(ctx *c) {
     if (les->n) {
       card(M, y, w, H, BG);
       text("Scuola", M + 36, y + 58, w - 72 - 80, 36, 700, 1, 0);
-      if (les->n > 4) more(les->n - 4, M + w - 36, y + 58, 34, 600, 0x55);
+      if (c->m->studio) { freccia(M + w - 46, y + 46, 12, 1, 6, 0x55); hit(M, y, y + H, w, HIT_STUDIO, -1); }
+      if (les->n > 4) more(les->n - 4, M + w - (c->m->studio ? 76 : 36), y + 58, 34, 600, 0x55);
       for (int i = 0; i < les->n && i < 4; i++) mini(les->v[i], M + 36, y + 112 + i * 54, w - 72, 31);
     }
     if (k->show_poi) {
@@ -466,12 +476,9 @@ static void poi_lista(ctx *c) {
   }
   sortv(a);
   for (int i = 0; i < c->n; i++) if (!date(&c->m->items[i])) push(a, &c->m->items[i]);
-  hit(M, 36, 172, 510, HIT_VIEW_GIORNO, -1);
+  hit(M, 36, 172, 860, HIT_VIEW_GIORNO, -1);
   freccia(M + 26, 102, 26, -1, 11, 0);
-  bottone(M + R - 92, 58, IC_AGGIORNA, c->m->busy, HIT_REFRESH);
-  bottone(M + R - 200, 58, IC_LUCE, c->m->light > 0, HIT_VIEW_LUCE);
-  bottone(M + R - 308, 58, IC_POMODORO, false, HIT_VIEW_POMODORO);
-  { double px = M + R - 416 + 46; sq(px - 46, 58, 92, 92, 30, BG); kr_rect(px - 22, 100, 44, 8, 0); kr_rect(px - 4, 82, 8, 44, 0); hit(px - 54, 36, 172, 108, HIT_SCRIVI, SCRIVI_NUOVA); }
+  { double px = M + R - 46; sq(px - 46, 58, 92, 92, 30, BG); kr_rect(px - 22, 100, 44, 8, 0); kr_rect(px - 4, 82, 8, 44, 0); hit(px - 54, 36, 172, 108, HIT_SCRIVI, SCRIVI_NUOVA); }
   text("Poi", M + 66, 136, 500, 100, 800, 1, 0);
   card(M, 180, R, 1204, BG);
   pag_n = 1;
@@ -692,12 +699,12 @@ static void riga_t(const char *u, int r, double x, double w, bool su) {
 }
 static void scrivi(ctx *c) {
   const kd_scrivi *s = &c->m->scrivi; const bool nuova = s->modo == SCRIVI_NUOVA || s->modo == SCRIVI_MODIFICA; char b[48];
-  static const char *const T[] = { "", "Nuova", "Dove", "Compenso", "Note", "Modifica" };
+  static const char *const T[] = { "", "Nuova", "Dove", "Compenso", "Note", "Modifica", "Password", "Appunto" };
   hit(M, 36, 172, R, HIT_ANNULLA, -1);
   freccia(M + 26, 102, 26, -1, 11, 0);
-  text(T[s->modo > 0 && s->modo < 6 ? s->modo : 0], M + 66, 136, 700, 100, 800, 1, 0);
+  text(T[s->modo > 0 && s->modo < 8 ? s->modo : 0], M + 66, 136, 700, 100, 800, 1, 0);
   /* testo: si vedono sempre le ultime righe, dove si sta scrivendo */
-  const double ch = nuova ? 170 : 478, W = R - 96, z = 50; const int righe = nuova ? 2 : 7;
+  const double wifi = s->modo == SCRIVI_WIFI, ch = nuova ? 170 : wifi ? 350 : 478, W = R - 96, z = 50; const int righe = nuova ? 2 : 7;
   card(M, 180, R, ch, BG);
   kr_str q; kr_clean(&q, s->testo, sizeof s->testo);
   size_t tl = strlen(s->testo);
@@ -715,7 +722,7 @@ static void scrivi(ctx *c) {
     if (r == n - 1) cx = M + 48 + dmin(W + 8, kr_width(q.s + in[r], l, z, 500));
   }
   y -= 62;
-  if (!q.n) text(nuova ? "Per esempio: Festa alle 23" : s->modo == SCRIVI_DOVE ? "Luogo o indirizzo" : s->modo == SCRIVI_PAGA ? "Per esempio 150 \xE2\x82\xAC" : "Scrivi una nota", M + 66, nuova ? 246 : 262, 860, z, 500, 1, 0x88);
+  if (!q.n) text(nuova ? "Per esempio: Festa alle 23" : s->modo == SCRIVI_DOVE ? "Luogo o indirizzo" : s->modo == SCRIVI_PAGA ? "Per esempio 150 \xE2\x82\xAC" : s->modo == SCRIVI_WIFI ? "Password della rete" : "Scrivi una nota", M + 66, nuova ? 246 : 262, 860, z, 500, 1, 0x88);
   kr_rect(cx + 4, y - 44, 5, 58, 0);
   if (nuova) for (int g = 0; g < 5; g++) {
     static const struct { int cat; const char *n; } K[5] = { { CAT_FARE, "Da fare" }, { CAT_FOTO, "Foto" }, { CAT_VIDEO, "Video" }, { CAT_LAVORO, "Lavoro" }, { CAT_SCUOLA, "Scuola" } };
@@ -734,7 +741,9 @@ static void scrivi(ctx *c) {
   }
   const double w = (R - 90) / 10, p = w + 10; const bool su = s->maiusc;
   riga_t("1234567890", 0, M, w, false);
-  if (s->simboli) { riga_t("\xC3\xA0\xC3\xA8\xC3\xA9\xC3\xAC\xC3\xB2\xC3\xB9\xE2\x82\xAC/-'", 1, M, w, su); riga_t("():;!?\"@&", 2, M + p / 2, w, false); riga_t("+#%*=_\xC2\xB0", 3, M + p * 1.5, w, false); }
+  if (s->modo == SCRIVI_WIFI) { char t[80]; snprintf(t, sizeof t, "%.32s", c->m->rete); text(t, M + 48, 500, W, 34, 500, 1, 0x55); }
+  if (s->simboli && s->modo == SCRIVI_WIFI) { riga_t("<>[]{}|~`^", -1, M, w, false); riga_t("$/-'\\_=+*%", 1, M, w, false); riga_t("():;!?\"@&", 2, M + p / 2, w, false); riga_t("#", 3, M + p * 4.5, w, false); }
+  else if (s->simboli) { riga_t("\xC3\xA0\xC3\xA8\xC3\xA9\xC3\xAC\xC3\xB2\xC3\xB9\xE2\x82\xAC/-'", 1, M, w, su); riga_t("():;!?\"@&", 2, M + p / 2, w, false); riga_t("+#%*=_\xC2\xB0", 3, M + p * 1.5, w, false); }
   else { riga_t("qwertyuiop", 1, M, w, su); riga_t("asdfghjkl", 2, M + p / 2, w, su); riga_t("zxcvbnm", 3, M + p * 1.5, w, su); }
   { const double t = w * 1.5 + 5, a = M + t / 2, o = TY + 3 * TP + TH / 2; const int g = su ? 255 : 0;                /* maiuscola */
     tasto(M, 3, t, TASTO_MAIUSC, NULL, 0, 0, su);
@@ -746,8 +755,8 @@ static void scrivi(ctx *c) {
   const double t = p * 1.5 - 10, sv = p * 2.5 - 10;
   tasto(M, 4, t, TASTO_SIMBOLI, s->simboli ? "abc" : "\xC3\xA0\xC3\xA8?!", 38, 600, false);
   tasto(M + p * 1.5, 4, w, ',', ",", 50, 600, false); tasto(M + p * 2.5, 4, p * 4 - 10, ' ', "spazio", 34, 500, false); tasto(M + p * 6.5, 4, w, '.', ".", 50, 600, false);
-  const bool si = !nuova || q.n > 0; const double k = TY + 4 * TP; kr_str e;
-  sq(M + p * 7.5, k, sv, TH, 26, si ? 0 : BG); kr_clean(&e, "Salva", 8); kr_text(e.s, e.n, M + p * 7.5 + sv / 2, k + 77, 42, 700, KR_CENTER, si ? 255 : 0x88);
+  const bool si = s->modo == SCRIVI_WIFI ? q.n >= 8 : !nuova || q.n > 0; const double k = TY + 4 * TP; kr_str e;
+  sq(M + p * 7.5, k, sv, TH, 26, si ? 0 : BG); kr_clean(&e, s->modo == SCRIVI_WIFI ? "Collega" : "Salva", 8); kr_text(e.s, e.n, M + p * 7.5 + sv / 2, k + 77, 42, 700, KR_CENTER, si ? 255 : 0x88);
   if (si) hit(M + p * 7.5 - 5, k - 7, k + TH + 7, sv + 10, HIT_SALVA, -1);
 }
 static void lavoro(ctx *c) {
@@ -781,6 +790,280 @@ static void lavoro(ctx *c) {
     sq(M, 1232, R, 132, 54, a->done ? BG : 0); kr_clean(&s, a->done ? "Fatto. Tocca per annullare" : "Segna come fatto", 48);
     kr_text(s.s, s.n, KD_W / 2.0, 1314, 46, 700, KR_CENTER, a->done ? 0 : 255); hit(M, 1220, 1376, R, HIT_TASK, i);
   }
+}
+/* ---- studio: impaginazione di un testo Markdown semplice */
+#define PAR_MAX 7000
+typedef struct { float x, y, w; int off; int16_t pag, len; uint8_t z, wt; } parola_t;     /* z: 0 testo, 1-3 titoli */
+static parola_t PA[PAR_MAX]; static int npa, npag, pagv, pag_da;
+static struct { float x, y; int16_t pag; uint8_t liv; char num[6]; } PU[900]; static int npu;
+static const double MIS[3] = { 38, 44, 52 };
+#define LX 66.0
+#define LW 940.0
+#define LY0 196.0
+#define LY1 1290.0
+int kd_leggi_pagina(int *tot) { if (tot) *tot = npag; return pagv; }
+int kd_leggi_inizio(int p) { for (int i = 0; i < npa; i++) if (PA[i].pag >= p) return i; return 0; }
+int kd_parola_a(int x, int y) {
+  int m = -1; double md = 1e9;
+  for (int i = 0; i < npa; i++) if (PA[i].pag == pagv) {
+    double dy = y - (PA[i].y - 14), dx = x < PA[i].x ? PA[i].x - x : x > PA[i].x + PA[i].w ? x - PA[i].x - PA[i].w : 0, d = dx + (dy < 0 ? -dy : dy) * 3;
+    if (dy < 45 && dy > -45 && dx < 70 && d < md) { md = d; m = i; }
+  }
+  return m;
+}
+#define PESO(liv, z, wt) ((liv) == 1 || ((liv) && (z) >= 56) ? 800 : (wt) ? 700 : 500)   /* da 56 px il font grande ha solo il nero */
+static double pz(int z, double b) { return z == 1 ? b * 1.4 : z == 2 ? b * 1.2 : z == 3 ? b * 1.05 : b; }
+/* testo di una parola senza i segni del Markdown */
+static void parola(const char *t, const parola_t *p, kr_str *o) {
+  char b[128]; int k = 0;
+  for (int i = 0; i < p->len && k < 120; i++) { char ch = t[p->off + i]; if (ch == '*' || ch == '`') continue; b[k++] = ch; }
+  b[k] = 0; kr_clean(o, b, 124);
+}
+static const char *imp_t; static double imp_b;
+void kd_leggi_scorda(void) { imp_t = NULL; }
+static void impagina(const char *t, double base) {
+  if (t == imp_t && base == imp_b && t) return;           /* girare pagina non rifa' i conti */
+  imp_t = t; imp_b = base;
+  double y = LY0; int pag = 0; npa = npu = 0; bool vuota = true;
+  for (int i = 0; t[i] && npa < PAR_MAX;) {
+    int f = i; while (t[f] && t[f] != '\n') f++;
+    int a = i, e = f, rientro = 0, liv = 0; i = t[f] ? f + 1 : f;
+    while (a < e && (t[a] == ' ' || t[a] == '\t')) { rientro += t[a] == '\t' ? 2 : 1; a++; }
+    while (e > a && (t[e - 1] == ' ' || t[e - 1] == '\r')) e--;
+    if (a == e) { if (!vuota) y += base * .5; vuota = true; continue; }
+    bool linea = e - a >= 3; for (int k = a; k < e; k++) if (!strchr("-=*_ |:", t[k])) linea = false;
+    if (linea) continue;                                 /* --- e righe delle tabelle */
+    while (a < e && t[a] == '#') { liv++; a++; }
+    if (liv > 3) liv = 3;
+    if (liv) while (a < e && t[a] == ' ') a++;
+    char num[6] = ""; bool punto = false;
+    if (!liv) {
+      if (a + 1 < e && strchr("-*+", t[a]) && t[a + 1] == ' ') { punto = true; a += 2; if (e - a > 3 && t[a] == '[' && t[a + 2] == ']') a += 3; }
+      else { int k = a; while (k < e && t[k] >= '0' && t[k] <= '9' && k - a < 3) k++; if (k > a && k + 1 < e && (t[k] == '.' || t[k] == ')') && t[k + 1] == ' ') { snprintf(num, sizeof num, "%.*s.", k - a, t + a); punto = true; a = k + 2; } }
+      if (a < e && t[a] == '>') a++;
+      while (a < e && t[a] == ' ') a++;
+    }
+    const double z = pz(liv, base), alt = z * (liv ? 1.2 : 1.42);
+    double x0 = LX + (rientro / 2 > 3 ? 3 : rientro / 2) * base * .9 + (punto ? base * (num[0] ? 1.35 : .85) : 0), x = x0;
+    if (liv && y > LY0) y += z * .5;
+    if (y + alt * (liv ? 3 : 1) > LY1 && y > LY0) { pag++; y = LY0; }
+    double yb = y + z; bool grassetto = false; kr_str q;
+    if (punto && npu < 900) { PU[npu].x = (float)(x0 - base * (num[0] ? 1.35 : .85)); PU[npu].y = (float)yb; PU[npu].pag = (int16_t)pag; PU[npu].liv = (uint8_t)(rientro / 2); memcpy(PU[npu].num, num, 6); npu++; }
+    for (int k = a; k < e && npa < PAR_MAX;) {
+      while (k < e && (t[k] == ' ' || t[k] == '|' || t[k] == '\t')) k++;
+      int g = k; bool gr = grassetto; int segni = 0;
+      while (g < e && t[g] != ' ' && t[g] != '|' && t[g] != '\t' && g - k < 100) { if (t[g] == '*' && g + 1 < e && t[g + 1] == '*') { grassetto = !grassetto; gr |= grassetto; g += 2; segni += 2; continue; } if (t[g] == '*' || t[g] == '`') segni++; g++; }
+      if (g - k <= segni) { k = g > k ? g : k + 1; continue; }
+      parola_t *p = &PA[npa]; p->off = k; p->len = (int16_t)(g - k); p->z = (uint8_t)liv; p->wt = (uint8_t)(liv || gr);
+      parola(t, p, &q); k = g;
+      if (!q.n) continue;
+      double w = kr_width(q.s, q.n, z, PESO(liv, z, p->wt));
+      while (w > LW && p->len > 8) { p->len = (int16_t)(p->len * 3 / 4); while (p->len > 1 && (t[p->off + p->len] & 0xC0) == 0x80) p->len--; parola(t, p, &q); w = kr_width(q.s, q.n, z, p->wt ? 700 : 500); k = p->off + p->len; }
+      if (x > x0 && x + w > LX + LW) { x = x0; yb += alt; if (yb - z + alt > LY1) { pag++; yb = LY0 + z; } }
+      p->x = (float)x; p->y = (float)yb; p->w = (float)w; p->pag = (int16_t)pag; npa++;
+      x += w + z * .26;
+    }
+    y = yb - z + alt + (liv ? z * .15 : base * .12); vuota = false;
+    if (y + base > LY1) { pag++; y = LY0; vuota = true; }
+  }
+  npag = npa ? PA[npa - 1].pag + 1 : 1;
+}
+static uint32_t imp_h(const char *t, const parola_t *p) { uint32_t h = 2166136261u; for (int i = 0; i < p->len; i++) { char c = t[p->off + i]; if (c != '*' && c != '`') h = (h ^ (uint8_t)c) * 16777619u; } return h; }
+int kd_riporta(const char *prima, const char *dopo, kd_segno *s, int n) {
+  if (kr_init()) return n;
+  static uint32_t A[PAR_MAX]; int na, k = 0;
+  kd_leggi_scorda(); impagina(prima, MIS[1]); na = npa;
+  for (int i = 0; i < na; i++) A[i] = imp_h(prima, &PA[i]);
+  kd_leggi_scorda(); impagina(dopo, MIS[1]);
+  static uint32_t B[PAR_MAX];
+  for (int i = 0; i < npa; i++) B[i] = imp_h(dopo, &PA[i]);
+  for (int i = 0; i < n; i++) {
+    int l = s[i].b - s[i].a + 1, m = -1;
+    if (s[i].a < 0 || s[i].b >= na || l < 1) continue;
+    for (int j = 0; j + l <= npa; j++) if (B[j] == A[s[i].a] && !memcmp(&B[j], &A[s[i].a], (size_t)l * sizeof *A) && (m < 0 || abs(j - s[i].a) < abs(m - s[i].a))) m = j;   /* la piu' vicina a dov'era */
+    if (m < 0) continue;
+    kd_segno q = s[i]; q.a = m; q.b = m + l - 1; s[k++] = q;
+  }
+  kd_leggi_scorda();
+  return k;
+}
+static void matita_i(double x, double y, double s, int col) {      /* matita a 45 gradi */
+  double u = s / 32;
+  kr_new(); kr_move(x + 4 * u, y + 28 * u); kr_line(x + 6 * u, y + 20 * u); kr_line(x + 21 * u, y + 5 * u); kr_line(x + 27 * u, y + 11 * u); kr_line(x + 12 * u, y + 26 * u); kr_close(); kr_fill(col, false);
+}
+static void centra(const char *u, double x, double y, double z, int wt, int col) { kr_str s; kr_clean(&s, u, 80); kr_text(s.s, s.n, x, y, z, wt, KR_CENTER, col); }
+static void testata(const char *t, kd_action a) { hit(M, 36, 172, R, a, -1); freccia(M + 26, 102, 26, -1, 11, 0); text(t, M + 66, 136, R - 70, fit(t, 100, 56, 800, R - 80), 800, 1, 0); }
+static void frecce_pag(void) {
+  char b[32]; if (pag_n < 2) return;
+  snprintf(b, sizeof b, "%d di %d", pag_v + 1, pag_n); centra(b, KD_W / 2.0, 1345, 32, 600, 0x55);
+  if (pag_v) { sq(M + 44, 1298, 150, 72, 30, 0); freccia(M + 119, 1334, 14, -1, 7, 255); hit(M, 1286, 1384, R / 2, HIT_PAG_SU, -1); }
+  if (pag_v < pag_n - 1) { sq(M + R - 194, 1298, 150, 72, 30, 0); freccia(M + R - 119, 1334, 14, 1, 7, 255); hit(M + R / 2, 1286, 1384, R / 2, HIT_PAG_GIU, -1); }
+}
+static void studio(ctx *c) {
+  const kd_studio *s = c->m->studio; char b[32];
+  testata("Studio", HIT_VIEW_GIORNO);
+  card(M, 180, R, 1204, BG);
+  if (!s || !s->n) { text("Nessuna scheda", M + 44, 262, 880, 44, 600, 1, 0); text("Mandale dal Piano di studi: arrivano al prossimo aggiornamento.", M + 44, 326, R - 88, 36, 500, 3, 0x55); return; }
+  int nm = 0; for (int i = 0; i < s->n; i++) nm += !i || strcmp(s->s[i].materia, s->s[i - 1].materia);
+  double h = dmin(130, 1180.0 / nm), y = 192; int k = 0;
+  for (int i = 0; i < s->n; k++) {
+    int j = i; while (j < s->n && !strcmp(s->s[j].materia, s->s[i].materia)) j++;
+    if (k) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+    text(s->s[i].materia, M + 44, y + h / 2 + 16, 700, 46, 600, 1, 0);
+    snprintf(b, sizeof b, "%d %s", j - i, j - i == 1 ? "scheda" : "schede"); right(b, M + R - 84, y + h / 2 + 14, 34, 500, 0x55);
+    freccia(M + R - 54, y + h / 2, 13, 1, 6, 0x77);
+    hit(M, y, y + h, R, HIT_MATERIA, i); y += h; i = j;
+  }
+}
+static void schede(ctx *c) {
+  const kd_studio *s = c->m->studio; char b[48]; pag_n = 1;
+  if (!s || s->aperta < 0 || s->aperta >= s->n) { studio(c); return; }
+  const char *ma = s->s[s->aperta].materia; int a = s->aperta, e = a; while (a && !strcmp(s->s[a - 1].materia, ma)) a--; while (e < s->n && !strcmp(s->s[e].materia, ma)) e++;
+  testata(ma, HIT_INDIETRO); card(M, 180, R, 1204, BG);
+  const int per = e - a > 8 ? 7 : 8; pag_n = (e - a + per - 1) / per; if (pag_v >= pag_n) pag_v = pag_n - 1;
+  double y = 192;
+  for (int i = a + pag_v * per; i < e && i < a + (pag_v + 1) * per; i++, y += 148) {
+    if (i > a + pag_v * per) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+    kr_str q; lines L; kr_clean(&q, s->s[i].titolo, 118); wrap(&L, &q, R - 160, 42, 600, 2, false); bool due = L.n > 1, sg = s->s[i].segni > 0;
+    text_k(&q, M + 44, y + (due ? sg ? 48 : 66 : sg ? 68 : 89), R - 160, 42, 600, 2, 0, KR_LEFT, false);
+    if (sg) { snprintf(b, sizeof b, "%d %s", s->s[i].segni, s->s[i].segni == 1 ? "frase sottolineata" : "frasi sottolineate"); text(b, M + 44, y + (due ? 134 : 114), 700, 30, 500, 1, 0x55); }
+    freccia(M + R - 54, y + 74, 13, 1, 6, 0x77); hit(M, y, y + 148, R, HIT_SCHEDA, i);
+  }
+  frecce_pag();
+}
+static void leggi(ctx *c) {
+  const kd_studio *s = c->m->studio; char b[160]; kr_str q;
+  if (!s || s->aperta < 0 || s->aperta >= s->n) { studio(c); return; }
+  const char *t = s->s[s->aperta].testo; const double base = MIS[s->misura < 0 || s->misura > 2 ? 1 : s->misura];
+  impagina(t, base); pagv = npa ? PA[s->parola < 0 ? 0 : s->parola >= npa ? npa - 1 : s->parola].pag : 0;
+  pag_da = kd_leggi_inizio(pagv);
+  hit(M, 52, 150, R, HIT_INDIETRO, -1); freccia(M + 22, 104, 17, -1, 8, 0); text(s->s[s->aperta].titolo, M + 60, 118, R - 70, 40, 700, 1, 0); kr_rect(M, 152, R, 2, 0xB5);
+  /* sfondo della frase scelta, sottolineature */
+  for (int k = 0; k < s->ns; k++) for (int i = s->segni[k].a; i <= s->segni[k].b && i < npa; i++) if (i >= 0 && PA[i].pag == pagv) {
+    int j = i; while (j < s->segni[k].b && j + 1 < npa && PA[j + 1].pag == pagv && PA[j + 1].y == PA[i].y) j++;
+    double x = PA[i].x, w = PA[j].x + PA[j].w - x, z = pz(PA[i].z, base);
+    if (k == s->sel) sq(x - 8, PA[i].y - z * .92, w + 16, z * 1.32, 14, 0xCC);
+    kr_rect(x, (int)(PA[i].y + z * .16), w, 5, 0);
+    if (j == s->segni[k].b && s->segni[k].nota[0]) kr_circle(x + w + 11, PA[i].y - z * .62, 8, 0);        /* c'e' un appunto */
+    i = j;
+  }
+  for (int i = 0; i < npa; i++) if (PA[i].pag == pagv) {
+    double z = pz(PA[i].z, base); bool su = s->matita && i == s->primo;
+    if (su) sq(PA[i].x - 8, PA[i].y - z * .9, PA[i].w + 16, z * 1.25, 14, 0);
+    parola(t, &PA[i], &q); kr_text(q.s, q.n, PA[i].x, PA[i].y, z, PESO(PA[i].z, z, PA[i].wt), KR_LEFT, su ? 255 : 0);
+  }
+  for (int i = 0; i < npu; i++) if (PU[i].pag == pagv) { if (PU[i].num[0]) text(PU[i].num, PU[i].x, PU[i].y, 200, base, 600, 1, 0x44); else if (PU[i].liv) { kr_circle(PU[i].x + base * .25, PU[i].y - base * .32, base * .15, 0); kr_circle(PU[i].x + base * .25, PU[i].y - base * .32, base * .15 - 3.5, 255); } else kr_circle(PU[i].x + base * .25, PU[i].y - base * .32, base * .14, 0); }
+  hit(0, 160, 1306, KD_W, HIT_TESTO, -1);
+  /* barra in basso */
+  const double y = 1318;
+  if (s->sel >= 0 && s->sel < s->ns) {
+    const char *nota = s->segni[s->sel].nota; const double w = (R - 20) / 3;
+    if (nota[0]) { double h = 150; sq(M, 1306 - h, R, h, 40, 0); text(nota, M + 36, 1306 - h + 56, R - 72, 38, 500, 2, 255); }
+    const char *N[3] = { nota[0] ? "Cambia appunto" : "Appunto", "Togli riga", "Chiudi" }; const int A[3] = { LEGGI_NOTA, LEGGI_TOGLI, LEGGI_FATTO };
+    for (int i = 0; i < 3; i++) { double x = M + i * (w + 10); sq(x, y, w, 96, 34, i ? BG : 0); centra(N[i], x + w / 2, y + 61, 36, 600, i ? 0 : 255); hit(x - 5, 1306, 1430, w + 10, HIT_LEGGI, A[i]); }
+    return;
+  }
+  if (s->matita) {
+    sq(M, y, R, 96, 34, 0); matita_i(M + 30, y + 24, 48, 255); text(s->primo < 0 ? s->ns ? "Prima parola, o riga da togliere" : "Tocca la prima parola" : "Ora tocca l\xE2\x80\x99ultima", M + 100, y + 61, 600, 38, 600, 1, 255);
+    right("Fine", M + R - 40, y + 61, 38, 700, 255); hit(M, 1306, 1430, R, HIT_LEGGI, LEGGI_MATITA);
+    return;
+  }
+  sq(M, y, 150, 96, 34, BG); centra("Aa", M + 75, y + 64, 46, 700, 0); hit(M - 5, 1306, 1430, 160, HIT_LEGGI, LEGGI_MISURA);
+  sq(M + 160, y, 150, 96, 34, BG); matita_i(M + 210, y + 22, 52, 0); hit(M + 155, 1306, 1430, 160, HIT_LEGGI, LEGGI_MATITA);
+  snprintf(b, sizeof b, "%d di %d", pagv + 1, npag); centra(b, KD_W / 2.0 + 60, y + 61, 36, 600, 0x55);
+  if (s->ns) { snprintf(b, sizeof b, "%d %s", s->ns, s->ns == 1 ? "frase" : "frasi"); double w = width(b, 36, 600) + 60; sq(M + R - w, y, w, 96, 34, BG); centra(b, M + R - w / 2, y + 61, 36, 600, 0); hit(M + R - w - 5, 1306, 1430, w + 10, HIT_LEGGI, LEGGI_SEGNI); }
+}
+static void segni(ctx *c) {
+  const kd_studio *s = c->m->studio; pag_n = 1;
+  if (!s || s->aperta < 0 || s->aperta >= s->n) { studio(c); return; }
+  const char *t = s->s[s->aperta].testo; impagina(t, MIS[1]);
+  testata("Sottolineate", HIT_INDIETRO); card(M, 180, R, 1204, BG);
+  if (!s->ns) { text("Ancora niente", M + 44, 262, 800, 42, 500, 1, 0x55); return; }
+  for (int giro = 0; giro < 3; giro++) {
+    const double giu = pag_n > 1 || giro == 1 ? 1284 : 1362; double y = 196; int p = 0;
+    if (giro == 2 && pag_v >= pag_n) pag_v = pag_n - 1;
+    for (int k = 0; k < s->ns; k++) {
+      char f[420]; int n = 0; kr_str q; lines L, N;
+      for (int i = s->segni[k].a; i <= s->segni[k].b && i < npa; i++) for (int u = -1; u < PA[i].len && n < 410; u++) { char ch = u < 0 ? ' ' : t[PA[i].off + u]; if (u < 0 && !n) continue; if (ch != '*' && ch != '`') f[n++] = ch; }
+      f[n] = 0; kr_clean(&q, f, 400); wrap(&L, &q, R - 88, 40, 600, 4, false); N.n = 0;
+      if (s->segni[k].nota[0]) { kr_str m; kr_clean(&m, s->segni[k].nota, 120); wrap(&N, &m, R - 120, 34, 500, 2, false); }
+      double h = 34 + L.n * 47 + (N.n ? N.n * 40 + 12 : 0) + 18;
+      if (y > 196 && y + h > giu) { p++; y = 196; }
+      if (giro == 2 && p == pag_v) {
+        if (y > 196) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+        for (int i = 0; i < L.n; i++) kr_text(L.l[i].s, L.l[i].n, M + 44, y + 62 + i * 47, 40, 600, KR_LEFT, 0);
+        double ny = y + 62 + L.n * 47 + 2; if (N.n) kr_rect(M + 44, ny - 32, 5, N.n * 40 + 2, 0x55);
+        for (int i = 0; i < N.n; i++) kr_text(N.l[i].s, N.l[i].n, M + 66, ny + i * 40, 34, 500, KR_LEFT, 0x55);
+        hit(M, y, y + h, R, HIT_SEGNO, k);
+      }
+      y += h;
+    }
+    if (giro < 2) pag_n = p + 1;
+    if (!giro && pag_n == 1) giro = 1;
+  }
+  frecce_pag();
+}
+/* ---- Wi-Fi e tendina */
+static void wifi_i(double cx, double by, double s, int liv, int col, int spento) {   /* ventaglio: punto e due archi */
+  kr_circle(cx, by - s * .09, s * .09, liv >= 1 ? col : spento);
+  for (int k = 1; k <= 2; k++) {
+    double r1 = s * (.10 + .27 * k), r0 = r1 - s * .13; kr_new();
+    for (int i = 0; i <= 12; i++) { double a = 3.14159265 * (1.25 + .5 * i / 12); double x = cx + r1 * cos(a), y = by - s * .06 + r1 * sin(a); if (i) kr_line(x, y); else kr_move(x, y); }
+    for (int i = 12; i >= 0; i--) { double a = 3.14159265 * (1.25 + .5 * i / 12); kr_line(cx + r0 * cos(a), by - s * .06 + r0 * sin(a)); }
+    kr_close(); kr_fill(liv > k ? col : spento, false);
+  }
+}
+static void wifi_v(ctx *c) {
+  testata("Wi-Fi", HIT_VIEW_GIORNO); card(M, 180, R, 1204, BG);
+  const kd_model *m = c->m; double y = 192;
+  if (!m->nreti && !m->wifi_nota[0]) text("Cerco le reti vicine\xE2\x80\xA6", M + 44, 262, 800, 42, 500, 1, 0x55);
+  for (int i = 0; i < m->nreti && i < 8; i++, y += 142) {
+    const kd_rete *r = &m->reti[i]; bool ok = !strcmp(r->nome, m->rete);
+    if (i) kr_rect(M + 44, y, R - 88, 2, 0xB5);
+    wifi_i(M + 80, y + 96, 72, r->segnale, 0, 0xB5);
+    text(r->nome, M + 144, y + 68, R - 220, 46, ok ? 700 : 600, 1, 0);
+    text(ok ? "Collegato" : r->nota ? "Salvata" : r->azienda ? "Chiede utente e password: qui non si pu\xC3\xB2" : r->chiusa ? "Protetta da password" : "Aperta", M + 144, y + 112, R - 220, 32, 500, 1, 0x55);
+    if (!ok && !r->azienda) freccia(M + R - 54, y + 71, 13, 1, 6, 0x77);
+    hit(M, y, y + 142, R, HIT_RETE, i);
+  }
+  if (m->wifi_nota[0]) text(m->wifi_nota, M + 44, 1346, R - 88, 36, 700, 1, 0);
+  else if (m->nreti) text("Solo reti a 2,4 GHz. Quella di casa resta salvata.", M + 44, 1346, R - 88, 32, 500, 1, 0x55);
+}
+#define MENU_H 838.0
+static void tendina(ctx *c) {
+  const kd_model *m = c->m; char b[64]; n_hits = 0;
+  sq(0, -60, KD_W, MENU_H + 68, 64, 0); sq(0, -60, KD_W, MENU_H + 60, 60, 255);        /* bordo nero solo sotto: si stacca dalla pagina senza ombre */
+  if (m->ora[0]) text(m->ora, M + 8, 84, 300, 46, 700, 1, 0);
+  if (m->battery >= 0) { snprintf(b, sizeof b, "%d%%", m->battery > 100 ? 100 : m->battery); right(b, M + R - 8, 84, 46, 700, 0); if (m->charging) kr_icon(IC_PRESA, M + R - 24 - width(b, 46, 700) - 46, 46, 42, 0); }
+  if (m->version[0]) { snprintf(b, sizeof b, "versione %s", m->version); centra(b, KD_W / 2.0, 80, 28, 500, 0x77); }
+  const double w = (R - 40) / 3, h = 214;
+  const struct { const char *t; char s[40]; int ic; bool nero; kd_action a; } B[6] = {
+    { "Wi-Fi", "", -1, !m->offline && !m->scura && m->rete[0], HIT_VIEW_WIFI }, { "Aggiorna", "", IC_AGGIORNA, m->busy, HIT_REFRESH }, { "Pomodoro", "25 + 5 minuti", IC_POMODORO, m->pomo_fase > 0, HIT_VIEW_POMODORO },
+    { "Studio", "", CAT_SCUOLA, false, HIT_STUDIO }, { "Scuro", "", -3, m->scura, HIT_SCURO }, { "Standby", "", -2, m->standby, HIT_STANDBY } };
+  for (int i = 0; i < 6; i++) {
+    double x = M + i % 3 * (w + 20), y = 120 + i / 3 * (h + 20); int col = B[i].nero ? 255 : 0; char s[48];
+    sq(x, y, w, h, 50, B[i].nero ? 0 : BG);
+    if (B[i].ic == -1) wifi_i(x + 62, y + 88, 62, 3, col, col); else if (B[i].ic == -2) { kr_circle(x + 60, y + 62, 28, col); kr_circle(x + 73, y + 52, 24, B[i].nero ? 0 : BG); } else if (B[i].ic == -3) { kr_circle(x + 62, y + 60, 28, col); kr_circle(x + 62, y + 60, 22, B[i].nero ? 0 : BG); kr_new(); for (int k = 0; k <= 12; k++) { double an = 3.14159265 * (.5 + k / 12.0), X = x + 62 + 24 * cos(an), Y = y + 60 + 24 * sin(an); if (k) kr_line(X, Y); else kr_move(X, Y); } kr_close(); kr_fill(col, false); } else kr_icon(B[i].ic, x + 34, y + 32, 58, col);
+    text(B[i].t, x + 34, y + 146, w - 50, 42, 700, 1, col);
+    snprintf(s, sizeof s, "%s", B[i].s);
+    if (!i) snprintf(s, sizeof s, "%s", m->scura ? "A riposo" : m->offline ? "Senza rete" : m->rete[0] ? m->rete : "Non collegato");
+    else if (i == 1) { if (m->updated[0]) snprintf(s, sizeof s, "%salle %s", m->busy ? "in corso, " : "", m->updated); if (m->busy) snprintf(s, sizeof s, "in corso"); }
+    else if (i == 3) snprintf(s, sizeof s, "%d %s", m->studio ? m->studio->n : 0, m->studio && m->studio->n == 1 ? "scheda" : "schede");
+    else if (i == 5) snprintf(s, sizeof s, "Blocca il tocco"); else if (i == 4) snprintf(s, sizeof s, "%s", m->scura ? "Acceso, offline" : "Offline, a riposo");
+    text(s, x + 34, y + 188, w - 50, 28, 500, 1, B[i].nero ? 0xCC : 0x55);
+    hit(x - 10, y - 10, y + h + 10, w + 20, B[i].a, -1);
+  }
+  /* luce: barra orizzontale, si tocca dove si vuole */
+  const double y = 600, lh = 132, t = M + (m->light < 0 ? 0 : m->light > 10 ? 10 : m->light) * R / 10;
+  sq(M, y, R, lh, 50, 0);
+  for (int yy = (int)y; yy < y + lh; yy++) for (int x = (int)t; x < M + R; x++) { uint8_t *p = c->px + (size_t)yy * KD_W + x; *p = (uint8_t)(255 - (255 - *p) * (255 - BG) / 255); }
+  kr_icon(IC_LUCE, M + 32, y + 36, 60, m->light > 0 ? 255 : 0);
+  if (m->light > 0) snprintf(b, sizeof b, "%d%%", m->light * 10); else snprintf(b, sizeof b, "Luce spenta");
+  if (m->light >= 9) right(b, M + R - 36, y + 80, 42, 700, 255); else right(b, M + R - 36, y + 80, 42, 700, 0);
+  hit(M, y - 8, y + lh + 14, 110, HIT_LUCE, 0);
+  for (int i = 1; i <= 10; i++) { double a = i == 1 ? M + 110 : M + (i - 1) * R / 10 + 14, e = M + i * R / 10 + 14; if (i == 10) e = M + R; hit(a, y - 8, y + lh + 14, e - a, HIT_LUCE, i); }
+  kr_rect(KD_W / 2.0 - 60, MENU_H - 38, 120, 8, 0x99);
+  hit(0, 750, KD_H, KD_W, HIT_MENU_CHIUDI, -1);
 }
 static void mese(ctx *c) {
   char b[48]; int t = c->t, m0 = t / 10000 * 12 + t / 100 % 100 - 1 + mese_v, y0 = m0 / 12, m = m0 % 12 + 1, first = y0 * 10000 + m * 100 + 1;
@@ -909,9 +1192,38 @@ static void avviso(const char *msg) {
   q = y + 75 + ht + gap + bz * .95;
   for (int j = 0; j < nb; j++) for (int i = 0; i < B[j].n; i++, q += bz * 1.4) kr_text(B[j].l[i].s, B[j].l[i].n, KD_W / 2.0, q, bz, 500, KR_CENTER, 0x33);
 }
+/* standby: sfondo grigio, card nere, testo bianco. Si parte dal disegno normale e si cambiano i grigi zona per zona */
+static void scuro(uint8_t *px) {
+  static uint8_t zona[KD_W];                 /* 0 sfondo, 1-3 dentro un riquadro (tipo + 1), 4-6 fuori dalla curva del suo angolo */
+  for (int y = 0; y < KD_H; y++) {
+    uint8_t *p = px + (size_t)y * KD_W;
+    memset(zona, 0, sizeof zona);
+    for (int i = 0; i < nrq; i++) if (y >= RQ[i].y && y < RQ[i].y + RQ[i].h) {
+      int a = RQ[i].x < 0 ? 0 : RQ[i].x, b = RQ[i].x + RQ[i].w - 1, d = y - RQ[i].y, g = RQ[i].h - 1 - d, pieno = RQ[i].tipo ? 0 : BG;
+      if (b >= KD_W) b = KD_W - 1;
+      memset(zona + a, RQ[i].tipo + 1, (size_t)(b - a + 1));
+      int lim = d >= RQ[i].e && g >= RQ[i].e ? 3 : RQ[i].e;      /* lungo i lati solo il pixel sfumato */
+      for (int x = a; x <= b && x - a < lim && p[x] > pieno; x++) zona[x] = (uint8_t)(RQ[i].tipo + 4);     /* dal bordo fino al primo punto della card */
+      for (int x = b; x >= a && b - x < lim && p[x] > pieno; x--) zona[x] = (uint8_t)(RQ[i].tipo + 4);
+    }
+    for (int x = 0; x < KD_W; x++) {
+      int v = p[x];
+      switch (zona[x]) {
+        case 1: v = v < BG ? 255 - v * 255 / BG : 0; break;
+        case 2: break;
+        case 3: v = 255 - v; break;
+        case 4: v = (v - BG) * BG / (255 - BG); break;
+        case 6: v = 255 - (255 - BG) * v / 255; break;
+        default: v = v * BG / 255;
+      }
+      p[x] = (uint8_t)v;
+    }
+  }
+}
 static void piede(const kd_model *m, bool msg) {
   char b[80];
-  if (m->updated[0]) snprintf(b, sizeof b, "Aggiornato alle %.*s", (int)sizeof m->updated - 1, m->updated);
+  if (m->standby) snprintf(b, sizeof b, "Bloccato: premi il tasto per riaprire");
+  else if (m->updated[0]) snprintf(b, sizeof b, "Aggiornato alle %.*s", (int)sizeof m->updated - 1, m->updated);
   else snprintf(b, sizeof b, "%s", msg ? "" : "In attesa dei dati");
   if (m->offline) { size_t l = strlen(b); snprintf(b + l, sizeof b - l, "%s", l ? " \xC2\xB7 senza rete" : "Senza rete"); }
   if (m->offline) nuvola_no(M + 6, 1402, 34, 0x22, 255);
@@ -920,7 +1232,7 @@ static void piede(const kd_model *m, bool msg) {
 }
 
 int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
-  n_hits = 0;
+  n_hits = nrq = 0;
   if (!m || !c || !px || kr_init()) return -1;
   memset(px, 255, (size_t)KD_W * KD_H);
   ctx *x = calloc(1, sizeof *x);
@@ -932,6 +1244,9 @@ int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
   bool msg = m->message[0] != 0;
   prepare_order(x);
   bool nero = c->view == VIEW_SPENTO || c->view == VIEW_POMODORO;      /* pagine senza piede ne' avvisi */
+  /* tendina: si apre dal trattino in alto, da ogni pagina tranne tastiera e schermate nere */
+  bool maniglia = !nero && !msg && !m->standby && c->view != VIEW_SCRIVI && okdate(m->today);
+  if (maniglia) hit(336, 0, 60, 400, HIT_MENU, -1);
   if (nero) { if (c->view == VIEW_SPENTO) spento(x); else pomodoro(x); }
   else if (msg) avviso(m->message);
   else if (!okdate(m->today)) { avviso("Manca la data\nIl Kobo deve collegarsi al Wi-Fi per sapere che giorno \xC3\xA8."); msg = true; }
@@ -946,9 +1261,17 @@ int kd_render(const kd_model *m, const kd_config *c, uint8_t *px) {
     case VIEW_LUCE: luce(x); break;
     case VIEW_LAVORO: lavoro(x); break;
     case VIEW_SCRIVI: scrivi(x); break;
+    case VIEW_STUDIO: studio(x); break;
+    case VIEW_SCHEDE: schede(x); break;
+    case VIEW_LEGGI: leggi(x); break;
+    case VIEW_SEGNI: segni(x); break;
+    case VIEW_WIFI: wifi_v(x); break;
     default: giorno(x);
   }
-  if (!nero) piede(m, msg);
+  if (!nero && c->view != VIEW_LEGGI) piede(m, msg);
+  if ((m->standby || m->scura) && !nero && !msg && c->view != VIEW_LEGGI) scuro(px);      /* la lettura resta chiara: si legge meglio */
+  if (maniglia && !m->menu) kr_rect(KD_W / 2.0 - 50, 16, 100, 8, 0x99);
+  if (maniglia && m->menu) tendina(x);
   kr_target(NULL);
   free(x);
   /* 16 livelli dell'e-ink, senza retino */

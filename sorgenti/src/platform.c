@@ -279,10 +279,20 @@ int pl_wpa_conf(const char *ssid, const char *pass, char *out, size_t n) {
   int r = snprintf(out, n, "ctrl_interface=/var/run/wpa_supplicant\nupdate_config=0\nap_scan=1\nnetwork={\n\tssid=%s\n\tscan_ssid=1\n\t%s\n}\n", s, sic);
   return r > 0 && (size_t) r < n ? 0 : -1;
 }
-int pl_wifi_on(const char *ssid, const char *pass) {
-  char c[600], f[512], sc[512];
-  int r = pl_wpa_conf(ssid, pass, c, sizeof c);
-  if (r) return r == -2 ? WF_PASSWORD : WF_NON_TROVATA;
+int pl_wifi_on(const pl_rete *v, int n) {
+  char c[4000] = "", u[600], f[512], sc[512];
+  int r = -1, buone = 0;
+  for (int i = 0; i < n && i < 7; i++) {
+    int e = pl_wpa_conf(v[i].ssid, v[i].pass, u, sizeof u);
+    if (e) { if (!buone) r = e; continue; }
+    char *b = buone ? strstr(u, "network={") : u;        /* l'intestazione una volta sola */
+    size_t l = strlen(c);
+    if (n > 1) { char *z = strrchr(b, '}'); snprintf(z, sizeof u - (size_t) (z - u), "\tpriority=%d\n}\n", n - i); }
+    if (l + strlen(b) < sizeof c) { strcpy(c + l, b); buone++; }
+  }
+  memset(u, 0, sizeof u);
+  if (!buone) return r == -2 ? WF_PASSWORD : WF_NON_TROVATA;
+  pl_path(f, sizeof f, PL_TMP "/rete"); unlink(f);
   pl_path(f, sizeof f, PL_TMP "/wpa.conf");
   unlink(f);
   int fd = open(f, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -297,6 +307,12 @@ int pl_wifi_on(const char *ssid, const char *pass) {
   }
   unlink(f);
   return r;
+}
+int pl_wifi_cerca(void) {
+  char sc[512], f[512];
+  char *a[] = { "sh", (char *) pl_path(sc, sizeof sc, PL_TMP "/wifi-on.sh"), "--cerca", (char *) pl_path(f, sizeof f, PL_TMP "/reti.txt"), NULL };
+  unlink(f);
+  return pl_run(a, 90);
 }
 void pl_wifi_off(void) {
   char sc[512];

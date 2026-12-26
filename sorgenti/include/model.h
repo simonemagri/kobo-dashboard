@@ -7,7 +7,7 @@
 #define KD_H 1448
 #define KD_MAX_ITEMS 400
 typedef enum { CAT_NONE=0, CAT_FOTO, CAT_VIDEO, CAT_APPUNTAMENTI, CAT_LAVORO, CAT_PERSONALE, CAT_SCUOLA, CAT_FARE } kd_cat;
-typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_POMODORO, VIEW_LAVORO, VIEW_SCRIVI, VIEW_N } kd_view;
+typedef enum { VIEW_GIORNO=0, VIEW_LISTA, VIEW_SETTIMANA, VIEW_LAVORI, VIEW_MESE, VIEW_POI, VIEW_METEO, VIEW_ORARIO, VIEW_LUCE, VIEW_SPENTO, VIEW_POMODORO, VIEW_LAVORO, VIEW_SCRIVI, VIEW_STUDIO, VIEW_SCHEDE, VIEW_LEGGI, VIEW_SEGNI, VIEW_WIFI, VIEW_N } kd_view;
 /* UTF-8, sempre terminate da NUL, troncate su confine di carattere */
 typedef struct {
   char title[160];   /* gia' abbreviato con kd_brief() se job */
@@ -38,8 +38,30 @@ typedef struct {
   kd_orario orario;
   bool cat_on[8]; int night_from, night_to;                /* ore 0-23; uguali = nessuna pausa */
 } kd_config;
+/* ---- studio: schede da leggere, con frasi sottolineate e appunti. Le parole sono numerate dall'inizio del testo,
+   cosi' una sottolineatura resta al suo posto anche cambiando grandezza. */
+#define SEGNI_MAX 60
+typedef struct { char materia[40], titolo[120]; const char *testo; int segni; } kd_scheda;     /* in ordine di materia */
+typedef struct { int a, b; char nota[121]; } kd_segno;
+typedef struct {
+  const kd_scheda *s; int n;
+  int aperta;                  /* scheda in lettura; in VIEW_SCHEDE una qualunque della materia */
+  int parola;                  /* prima parola della pagina */
+  int misura;                  /* 0-2 */
+  bool matita; int primo, sel; /* prima parola toccata, -1; frase scelta, -1 */
+  kd_segno segni[SEGNI_MAX]; int ns;
+} kd_studio;
+typedef struct { char nome[33]; int segnale; /* 1-3 */ bool chiusa, azienda, nota; /* password gia' salvata */ } kd_rete;
+enum { LEGGI_MISURA=1, LEGGI_MATITA, LEGGI_SEGNI, LEGGI_NOTA, LEGGI_TOGLI, LEGGI_FATTO };
+/* un tocco nelle pagine dello studio: aggiorna lo stato; ritorna la vista da mostrare. Va chiamata dopo una kd_render della pagina */
+int  kd_studio_tocca(kd_studio *s, int vista, int azione, int item, int x, int y);
+int  kd_parola_a(int x, int y);                                  /* parola sotto il punto nell'ultima pagina disegnata, -1 */
+int  kd_leggi_pagina(int *tot);                                  /* pagina disegnata (da 0) */
+void kd_leggi_scorda(void);                                      /* il testo e' cambiato: si reimpagina */
+int  kd_riporta(const char *prima, const char *dopo, kd_segno *s, int n);   /* scheda aggiornata: ritrova le frasi sottolineate; ritorna quante restano */
+int  kd_leggi_inizio(int pagina);                                /* prima parola di una pagina */
 /* tastiera: cosa si sta scrivendo */
-enum { SCRIVI_NO=0, SCRIVI_NUOVA, SCRIVI_DOVE, SCRIVI_PAGA, SCRIVI_NOTE, SCRIVI_MODIFICA /* nome e giorno di una voce che c'e' gia' */ };
+enum { SCRIVI_NO=0, SCRIVI_NUOVA, SCRIVI_DOVE, SCRIVI_PAGA, SCRIVI_NOTE, SCRIVI_MODIFICA /* nome e giorno di una voce che c'e' gia' */, SCRIVI_WIFI /* password */, SCRIVI_APPUNTO /* nota su una frase sottolineata */ };
 enum { TASTO_MAIUSC=1, TASTO_CANC, TASTO_SIMBOLI };              /* gli altri tasti: il codice Unicode */
 #define SENZA_DATA 7
 #define ALTRO_GIORNO 6             /* con data != 0 il settimo bottone e' il giorno di partenza */
@@ -56,7 +78,8 @@ typedef struct {
   char updated[8];             /* "HH:MM" dell'ultimo aggiornamento riuscito, "" = mai */
   int battery;                 /* 0-100, -1 ignota */
   bool offline;                /* ultimo tentativo fallito */
-  bool standby;                /* collegamenti sospesi col tasto */
+  bool standby;                /* bloccato: solo la giornata, scura; il tocco non fa nulla, si riapre col tasto */
+  bool scura;                  /* modalita' scura: stessi colori e stesso riposo, ma si usa normalmente */
   bool busy;                   /* sta scaricando: il tasto aggiorna diventa nero */
   bool charging;               /* caricatore collegato: presa accanto alla batteria */
   int pomo_fase;               /* 0 da iniziare, 1 studio, 2 pausa */
@@ -66,6 +89,9 @@ typedef struct {
   char ora[8];                 /* orologio nella card della data, "" = niente */
   char frase[200];             /* sotto la data da spento */
   kd_scrivi scrivi;            /* VIEW_SCRIVI */
+  const kd_studio *studio;     /* NULL = niente schede */
+  bool menu;                   /* tendina aperta sopra la vista */
+  kd_rete reti[10]; int nreti; char rete[33], wifi_nota[96];   /* VIEW_WIFI; rete = quella collegata */
   int aperto;                  /* VIEW_LAVORO: indice in items */
   bool rie;                    /* riepilogo della domenica da mostrare */
   int rie_fatte, rie_lavori, rie_pomo;
@@ -77,7 +103,9 @@ typedef struct {
 int kd_render(const kd_model *m, const kd_config *c, uint8_t *px);
 #define KD_FOOTER_Y 1392       /* da qui in giu' solo piede: ora aggiornamento e batteria */
 /* zone toccabili dell'ultima kd_render: ritorna quante ne ha scritte. item = indice in m->items, o -1 */
-typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_VIEW_POMODORO, HIT_POMO_VIA, HIT_POMO_FINE, HIT_RIEPILOGO, HIT_LAVORO /* item = quale */, HIT_LUCE /* item = livello 0-10 */, HIT_SCRIVI /* item = SCRIVI_... */, HIT_TASTO /* item = codice */, HIT_GIORNO_NUOVA /* item = giorno */, HIT_SALVA, HIT_ANNULLA, HIT_MODIFICA /* item = quale */, HIT_CAT /* item = kd_cat */ } kd_action;
+typedef enum { HIT_NONE=0, HIT_TASK, HIT_VIEW_MESE, HIT_VIEW_GIORNO, HIT_REFRESH, HIT_VIEW_POI, HIT_PAG_GIU, HIT_PAG_SU, HIT_VIEW_METEO, HIT_VIEW_ORARIO, HIT_VIEW_LUCE, HIT_MESE_PRIMA, HIT_MESE_DOPO, HIT_VIEW_POMODORO, HIT_POMO_VIA, HIT_POMO_FINE, HIT_RIEPILOGO, HIT_LAVORO /* item = quale */, HIT_LUCE /* item = livello 0-10 */, HIT_SCRIVI /* item = SCRIVI_... */, HIT_TASTO /* item = codice */, HIT_GIORNO_NUOVA /* item = giorno */, HIT_SALVA, HIT_ANNULLA, HIT_MODIFICA /* item = quale */, HIT_CAT /* item = kd_cat */,
+  HIT_MENU, HIT_MENU_CHIUDI, HIT_VIEW_WIFI, HIT_RETE /* item = quale */, HIT_STANDBY, HIT_SCURO,
+  HIT_STUDIO, HIT_MATERIA /* item = prima scheda della materia */, HIT_SCHEDA /* item = quale */, HIT_TESTO, HIT_LEGGI /* item = LEGGI_... */, HIT_SEGNO /* item = quale */, HIT_INDIETRO } kd_action;
 typedef struct { int x, y, w, h; kd_action action; int item; } kd_hit;
 int kd_hits(kd_hit *out, int max);
 int kd_write_pgm(const char *path, const uint8_t *px, int w, int h);
@@ -88,6 +116,7 @@ int  kd_config_apply_json(kd_config *c, const char *json);        /* valida tutt
 /* data: tutte tolleranti a dati malformati, mai crash, mai token nei log */
 int  kd_parse_todoist(const char *json, const char *section_ctx, kd_item *out, int max, char *cfg_json, size_t cfg_len, char *cursor, size_t cur_len);
 int  kd_parse_orario(const char *testo, kd_orario *o); /* "Ore: 8:10, 9:10" e "Lun: Inglese, -, ..."; quante ore, 0 = niente di valido (o intatto) */
+extern void (*kd_scheda_qui)(const char *id, const char *descrizione);   /* chiamata per ogni pezzo di scheda trovato fra le attivita' */
 extern kd_orario kd_orario_letto;                                 /* dall'attivita' "Kobo orario"; n = 0 se non c'era */
 int  kd_parse_completate(const char *json, int *cose, int *lavori, char *cursor, size_t cur_len);  /* somma a *cose e *lavori; <0 = risposta non valida */
 int  kd_parse_weather(const char *json, kd_weather *w);
