@@ -1,0 +1,398 @@
+2ccdad0cbb214cc962a1d21731ce6d541f69e8ec3330de10bef2ad3d30656d66d13b866743e0d7c35a50d22964f19d81515b6c5b7eda8ee493a954796b21caea9ec031fcd506521df324933b1e1344df1e98ea642721b3ab037a060d10b00460e4110276231a022121336f2aa4c618455c01b2cb3567f645bfeed6e6ead91b93571dffa6df99eae2741bd60726fdb2bbfdd53b037d9e3f4e68f7b03943ac259f4c185ba55b462080270b2f581868a00c1670cbbb7cc5abe07c6497a54bd3c6a0b86e837c5c421cb37ad1f1dabe8c1753003a65ac2063123fa72339ab9c813028cd2c58b952c41aa9f8374a2ad88f08aed02b0a38a65e31614f90b5d40425c360
+{"v":4,"name":"0.4","nat":3,"note":"Aggiunti Apple TV e Sky. Il volume si può collegare a una TV o al Marantz."}
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Telecomando</title>
+<style>
+@font-face{font-family:RH;font-weight:400;src:url(rh400.ttf)}
+@font-face{font-family:RH;font-weight:500;src:url(rh500.ttf)}
+@font-face{font-family:RH;font-weight:700;src:url(rh700.ttf)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#000;color:#fff;font-family:RH,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;outline:0;display:block}
+button:focus-visible{outline:2px solid #fff}
+.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+#app{max-width:420px;height:100%;max-height:760px;margin:0 auto;display:flex;flex-direction:column;padding:14px 14px 12px}
+.page{flex:1;display:none;flex-direction:column;min-height:0}.page.on{display:flex}
+.row{display:flex}.card{background:#1c1c1e;border-radius:26px}
+.k{background:#1c1c1e;border-radius:24px;display:flex;align-items:center;justify-content:center;flex-direction:column;flex:1;font-weight:500;font-size:14px}
+.k.dn,.seg button.dn{background:#3a3a3c}
+.k .i+span{margin-top:6px}
+.g>*+*{margin-left:10px}
+.mt{margin-top:10px}
+.lab{font-size:14px;color:#a1a1a6;font-weight:500}
+.top{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px}
+.top h1{font-size:24px;font-weight:700}
+.top button{width:44px;height:44px;margin-right:-10px;display:flex;align-items:center;justify-content:center;color:#a1a1a6}
+#hero{flex:1;min-height:150px;margin-top:6px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;color:#8e8e93;transition:background .25s,color .25s}
+#hero.on{color:#000}
+#num{text-align:center}
+#temp{font-size:104px;line-height:104px;font-weight:700;letter-spacing:-5px;margin-left:12px}
+#temp i{font-style:normal;font-size:44px;font-weight:500;vertical-align:42px;letter-spacing:0;margin-left:4px}
+#sub{font-size:15px;font-weight:500;margin-top:2px}
+.pm{width:58px;height:58px;border-radius:29px;background:rgba(255,255,255,.1);color:#fff;display:flex;align-items:center;justify-content:center}
+#hero.on .pm{background:rgba(0,0,0,.14);color:#000}
+.seg{background:#1c1c1e;border-radius:24px;padding:4px;display:flex}
+.seg button{flex:1;border-radius:20px;height:50px;font-weight:500;font-size:15px;color:#c7c7cc;display:flex;align-items:center;justify-content:center}
+.seg button.on{background:#48484a;color:#fff}
+#pow button{height:54px;font-weight:700;font-size:16px}
+#pow button .i{margin-right:8px;width:20px;height:20px}
+#modes .k{height:68px;color:#c7c7cc;font-size:13px}
+#opts .k{height:60px;color:#c7c7cc;font-size:13px}
+#opts .k .i{width:20px;height:20px}#opts .k .i+span{margin-top:4px}
+#opts .k.on{background:#fff;color:#000}
+#fan{align-items:center;padding:4px 4px 4px 16px}#fan .lab{width:62px}
+#fan button{height:42px;font-size:15px}
+.nav{display:flex;margin-top:12px}
+.nav button{flex:1;height:48px;display:flex;align-items:center;justify-content:center;color:#8e8e93;font-weight:500;font-size:15px}
+.nav button .i{margin-right:8px}.nav button.on{color:#fff}
+.rock{background:#1c1c1e;border-radius:28px;flex:1;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+.rock button{flex:1;width:100%;display:flex;align-items:center;justify-content:center}
+.rock button.dn{background:#3a3a3c}
+#pad{position:relative;width:212px;height:212px;border-radius:106px;background:#1c1c1e;margin:10px auto 0;flex:none}
+#pad button{position:absolute;display:flex;align-items:center;justify-content:center;width:64px;height:64px;color:#c7c7cc;border-radius:32px}
+#pad button.dn{background:#3a3a3c}
+#pad .u{left:74px;top:2px}#pad .d{left:74px;bottom:2px}#pad .l{left:2px;top:74px}#pad .r{right:2px;top:74px}
+#pad .o{left:66px;top:66px;width:80px;height:80px;border-radius:40px;background:#fff;color:#000;font-weight:700;font-size:18px}
+#pad .o.dn{background:#c7c7cc}
+#mid{flex:1;min-height:100px}
+#keys{display:none;flex-wrap:wrap;margin:10px auto 0;width:252px;height:212px;flex:none}
+#keys button{width:76px;height:46px;margin:0 4px 9px;border-radius:20px;font-size:20px;flex:none}
+.top .red{color:#ff6961}
+#banner{display:none;background:#3a2c0a;color:#ffd60a;border-radius:16px;padding:9px 14px;font-size:13px;font-weight:500;margin-bottom:8px}
+#wiz{display:none;position:absolute;left:0;top:0;right:0;bottom:0;background:#000;z-index:5}
+#wiz>div{max-width:420px;max-height:760px;height:100%;margin:0 auto;padding:14px 20px 20px;display:flex;flex-direction:column}
+#wiz p{font-size:17px;line-height:25px;color:#c7c7cc;margin-top:10px}
+#wn{font-size:64px;font-weight:700;letter-spacing:-2px;margin-top:auto}
+.big{height:58px;border-radius:24px;width:100%;font-weight:700;font-size:17px;margin-top:10px;background:#1c1c1e;flex:none}
+.big.w{background:#fff;color:#000}
+#pad{width:200px;height:200px;border-radius:100px}#pad .u,#pad .d{left:68px}#pad .l,#pad .r{top:68px}#pad .o{left:60px;top:60px}#keys{height:200px}#keys button{height:44px;margin-bottom:8px}
+@media(max-height:600px){#pad,#keys{transform:scale(.88);margin:-4px auto -14px}#temp{font-size:88px;line-height:88px}}
+#apps .k{background:#fff;color:#000;font-weight:700;font-size:15px}#apps .k.dn{background:#c7c7cc}
+#sheet{display:none;position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.72);z-index:6}
+#sheet>div{position:absolute;left:0;right:0;bottom:0;max-width:420px;margin:0 auto;background:#1c1c1e;border-radius:32px 32px 0 0;padding:24px 20px 20px}
+#sheet h2{font-size:24px;font-weight:700}#sheet p{font-size:16px;line-height:23px;color:#c7c7cc;margin:8px 0 12px}
+#sheet .big{background:#3a3a3c}#sheet .big.w{background:#fff}
+#sheet input{width:100%;height:54px;border-radius:20px;border:0;outline:0;background:#000;color:#fff;font:500 18px RH;padding:0 18px;-webkit-user-select:text;user-select:text}
+#toast{display:none;position:absolute;left:0;right:0;bottom:78px;text-align:center;z-index:7;pointer-events:none}
+#toast span{display:inline-block;background:#fff;color:#000;border-radius:20px;padding:11px 18px;font-size:15px;font-weight:500;max-width:320px}
+.top #tvn{width:auto;margin:0;color:#fff;font-size:24px;font-weight:700;max-width:220px}#tvn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#tvn .i{margin-left:4px;color:#a1a1a6;flex:none}
+.na{opacity:.28}.top .na{visibility:hidden}#vl{max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sheet>div{max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#sheet .it{width:100%;min-height:56px;border-radius:20px;background:#3a3a3c;margin-top:8px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;font-weight:500;font-size:17px;text-align:left}
+#sheet .it i{font-style:normal;color:#a1a1a6;font-size:14px;font-weight:400}#sheet .it.sel{background:#fff;color:#000}#sheet .it.sel i{color:#3a3a3c}
+#sheet .two{display:flex;flex-wrap:wrap;margin:0 -4px}#sheet .two .it{width:47%;width:calc(50% - 8px);margin:8px 4px 0;min-height:50px}
+</style></head><body>
+<div id="app">
+ <div id="banner"></div>
+ <div class="page on" id="p-clima">
+  <div class="top"><h1>Clima</h1><button id="cfg" aria-label="Impostazioni clima"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" /> <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" /></svg></button></div>
+  <div class="card" id="hero">
+   <button class="pm" id="tm" aria-label="Meno un grado"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14 0" /></svg></button>
+   <div id="num"><div id="temp"></div><div id="sub"></div></div>
+   <button class="pm" id="tp" aria-label="Più un grado"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l0 14" /> <path d="M5 12l14 0" /></svg></button>
+  </div>
+  <div class="seg mt" id="pow"><button data-v="0">Spegni</button><button data-v="1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6a7.75 7.75 0 1 0 10 0" /> <path d="M12 4l0 8" /></svg>Accendi</button></div>
+  <div class="row g mt" id="modes">
+   <button class="k" data-v="heat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10.941c2.333 -3.308 .167 -7.823 -1 -8.941c0 3.395 -2.235 5.299 -3.667 6.706c-1.43 1.408 -2.333 3.294 -2.333 5.588c0 3.704 3.134 6.706 7 6.706c3.866 0 7 -3.002 7 -6.706c0 -1.712 -1.232 -4.403 -2.333 -5.588c-2.084 3.353 -3.257 3.353 -4.667 2.235" /></svg><span>Caldo</span></button><button class="k" data-v="cool"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4l2 1l2 -1" /> <path d="M12 2v6.5l3 1.72" /> <path d="M17.928 6.268l.134 2.232l1.866 1.232" /> <path d="M20.66 7l-5.629 3.25l.01 3.458" /> <path d="M19.928 14.268l-1.866 1.232l-.134 2.232" /> <path d="M20.66 17l-5.629 -3.25l-2.99 1.738" /> <path d="M14 20l-2 -1l-2 1" /> <path d="M12 22v-6.5l-3 -1.72" /> <path d="M6.072 17.732l-.134 -2.232l-1.866 -1.232" /> <path d="M3.34 17l5.629 -3.25l-.01 -3.458" /> <path d="M4.072 9.732l1.866 -1.232l.134 -2.232" /> <path d="M3.34 7l5.629 3.25l2.99 -1.738" /></svg><span>Freddo</span></button>
+   <button class="k" data-v="dry"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.502 19.423c2.602 2.105 6.395 2.105 8.996 0c2.602 -2.105 3.262 -5.708 1.566 -8.546l-4.89 -7.26c-.42 -.625 -1.287 -.803 -1.936 -.397a1.376 1.376 0 0 0 -.41 .397l-4.893 7.26c-1.695 2.838 -1.035 6.441 1.567 8.546" /></svg><span>Deumid.</span></button><button class="k" data-v="auto"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" /> <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" /></svg><span>Auto</span></button></div>
+  <div class="seg mt" id="fan"><span class="lab">Ventola</span><button data-v="7">Auto</button><button data-v="0">1</button><button data-v="1">2</button><button data-v="2">3</button><button data-v="3">4</button><button data-v="4">5</button></div>
+  <div class="row g mt" id="opts"><button class="k" data-v="swing"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l4 -4l4 4" /> <path d="M8 17l4 4l4 -4" /> <path d="M12 3l0 18" /></svg><span>Oscilla</span></button><button class="k" data-v="quiet"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008" /></svg><span>Silenzioso</span></button><button class="k" data-v="powerful"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" /></svg><span>Potente</span></button></div>
+ </div>
+ <div class="page" id="p-tv">
+  <div class="top"><button id="tvn" aria-label="Cambia TV"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg></button><button id="kb" style="margin-left:auto;margin-right:4px" aria-label="Numeri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M18 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M4 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /> <path d="M18 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /></svg></button><button data-c="power" class="red" aria-label="Accendi o spegni TV"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6a7.75 7.75 0 1 0 10 0" /> <path d="M12 4l0 8" /></svg></button></div>
+  <div class="row g" id="apps" style="height:52px;margin-top:6px;flex:none"></div>
+  <div class="row g mt" id="ins" style="height:46px;flex:none"></div>
+  <div id="pad"><button class="u" data-c="up" data-r="1" aria-label="Su"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6 -6l6 6" /></svg></button><button class="l" data-c="left" data-r="1" aria-label="Sinistra"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6l6 6" /></svg></button><button class="o" data-c="ok">OK</button><button class="r" data-c="right" data-r="1" aria-label="Destra"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6l-6 6" /></svg></button><button class="d" data-c="down" data-r="1" aria-label="Giù"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg></button></div>
+  <div id="keys"></div>
+  <div class="row g mt" style="height:62px;flex:none"><button class="k" data-c="back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4 -4l4 -4" /> <path d="M5 10h11a4 4 0 1 1 0 8h-1" /></svg><span>Indietro</span></button><button class="k" data-c="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l-2 0l9 -9l9 9l-2 0" /> <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7" /> <path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6" /></svg><span>Home</span></button><button class="k" data-c="menu"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" /> <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" /></svg><span>Opzioni</span></button></div>
+  <div class="row g mt" id="mid">
+   <div class="rock"><button data-c="volu" data-r="1" aria-label="Alza volume"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l0 14" /> <path d="M5 12l14 0" /></svg></button><span class="lab" id="vl">Volume</span><button data-c="vold" data-r="1" aria-label="Abbassa volume"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14 0" /></svg></button></div>
+   <button class="k" data-c="mute"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 8a5 5 0 0 1 1.912 4.934m-1.377 2.602a5 5 0 0 1 -.535 .464" /> <path d="M17.7 5a9 9 0 0 1 2.362 11.086m-1.676 2.299a9 9 0 0 1 -.686 .615" /> <path d="M9.069 5.054l.431 -.554a.8 .8 0 0 1 1.5 .5v2m0 4v8a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l1.294 -1.664" /> <path d="M3 3l18 18" /></svg><span>Muto</span></button>
+   <div class="rock"><button data-c="chu" data-r="1" aria-label="Canale successivo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6 -6l6 6" /></svg></button><span class="lab">Canale</span><button data-c="chd" data-r="1" aria-label="Canale precedente"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg></button></div></div>
+ </div>
+ <div class="nav"><button data-p="clima" class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16a3 3 0 0 1 -3 3" /> <path d="M16 16a3 3 0 0 0 3 3" /> <path d="M12 16v4" /> <path d="M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -4" /> <path d="M7 13v-3a1 1 0 0 1 1 -1h8a1 1 0 0 1 1 1v3" /></svg>Clima</button><button data-p="tv"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -9" /> <path d="M16 3l-4 4l-4 -4" /></svg>TV</button></div>
+</div>
+<div id="wiz"><div>
+ <div class="top" style="padding:0"><h1 id="wh"></h1><button id="wx" aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-12 12" /> <path d="M6 6l12 12" /></svg></button></div>
+ <p id="wp1"></p><p id="wp2"></p>
+ <div id="wn"></div><div class="lab" id="wl"></div>
+ <button class="big w" id="wt">Prova</button><button class="big" id="wy">Ha risposto</button><button class="big" id="wnx">Niente, passa alla prossima</button>
+</div></div>
+<div id="sheet"><div><h2 id="sh"></h2><p id="sp"></p><input id="snm" type="text" maxlength="18" aria-label="Nome"><input id="sip" type="tel" placeholder="192.168.1.50" aria-label="Indirizzo IP della TV"><div id="sl"></div><button class="big w" id="s1"></button><button class="big" id="s2">Chiudi</button></div></div>
+<div id="toast"><span aria-live="polite"></span></div>
+<script>// Protocolli IR. AC Panasonic: da IRremoteESP8266 (LGPL-2.1). TV LG: NEC.
+var IRP = (function () {
+  var MODE = { auto: 0, dry: 2, cool: 3, heat: 4 };
+  var GOOD = [0x02,0x20,0xE0,0x04,0,0,0,0x06,0x02,0x20,0xE0,0x04,0,0,0,0x80,0,0,0,0x0E,0xE0,0,0,0x81,0,0,0];
+  function acBytes(o) { // o: model,power,mode,temp,fan(0-4|7),swing(bool),quiet,powerful
+    var s = GOOD.slice(), m = o.model, ck = (m === 'CKP' || m === 'RKR');
+    if (m === 'LKE') { s[13] |= 0x02; s[17] = 0x06; }
+    if (m === 'NKE') { s[17] = 0x06; }
+    if (m === 'DKE') { s[23] = 0x01; s[25] = 0x06; s[17] = 0x0D; }
+    if (m === 'CKP') { s[21] |= 0x10; s[23] = 0x01; }
+    if (m === 'RKR') { s[13] |= 0x08; s[23] = 0x89; s[17] = 0x0D; }
+    s[13] = (s[13] & 0x8E) | (MODE[o.mode] << 4) | (o.power ? 1 : 0);
+    s[14] = Math.max(16, Math.min(30, o.temp)) << 1;
+    s[16] = ((o.fan + 3) << 4) | (o.swing ? 0xF : 0x3);
+    if (o.quiet) s[21] |= ck ? 0x20 : 0x01;
+    if (o.powerful) s[21] |= ck ? 0x01 : 0x20;
+    var sum = 0xF4;
+    for (var i = 0; i < 26; i++) sum += s[i];
+    s[26] = sum & 0xFF;
+    return s;
+  }
+  function acPattern(b) {
+    var p = [];
+    function sec(from, to, gap) {
+      p.push(3456, 1728);
+      for (var i = from; i < to; i++) for (var k = 0; k < 8; k++) p.push(432, (b[i] >> k) & 1 ? 1296 : 432);
+      p.push(432, gap);
+    }
+    sec(0, 8, 10000); sec(8, 27, 20000);
+    return p;
+  }
+  function bytesP(h, m, one, zero, b, gap) {
+    var p = h.slice();
+    b.forEach(function (x) { for (var k = 0; k < 8; k++) p.push(m, (x >> k) & 1 ? one : zero); });
+    p.push(m, gap); return p;
+  }
+  // Codifica a due fasi (RC5/RC6): elenco di [acceso, durata] -> tratti alternati
+  function merge(l, gap) {
+    var p = [], cur = 1, i;
+    for (i = 0; i < l.length; i++) {
+      if (!p.length && !l[i][0]) continue;
+      if (p.length && l[i][0] === cur) p[p.length - 1] += l[i][1]; else { p.push(l[i][1]); cur = l[i][0]; }
+    }
+    if (cur) p.push(gap); else p[p.length - 1] += gap;
+    return p;
+  }
+  function enc(pr, a, c, tg) {
+    var i, l, d, p, lo = a & 255;
+    if (pr === 'NEC') return { f: 38000, p: bytesP([9000, 4500], 560, 1690, 560, [lo, lo ^ 255, c & 255, (c & 255) ^ 255], 40000) };
+    if (pr === 'NECext') return { f: 38000, p: bytesP([9000, 4500], 560, 1690, 560, [lo, (a >> 8) & 255, c & 255, (c >> 8) & 255], 40000) };
+    if (pr === 'Samsung32') return { f: 38000, p: bytesP([4500, 4500], 560, 1690, 560, [lo, lo, c & 255, (c & 255) ^ 255], 40000) };
+    if (pr === 'RCA') { // 24 bit: indirizzo 4, comando 8, poi gli stessi negati
+      d = (a & 15) | ((c & 255) << 4) | ((~a & 15) << 12) | ((~c & 255) << 16);
+      return { f: 38000, p: bytesP([4000, 4000], 500, 2000, 1000, [d & 255, (d >> 8) & 255, (d >> 16) & 255], 8000) };
+    }
+    if (pr === 'Kaseikyo') {
+      var id = (a >> 24) & 3, v = (a >> 8) & 0xFFFF, g1 = (a >> 4) & 15, g2 = a & 15, vp = (v & 255) ^ (v >> 8);
+      vp = (vp & 15) ^ (vp >> 4);
+      d = [v & 255, v >> 8, vp | (g1 << 4), g2 | ((c & 15) << 4), (id << 6) | (c >> 4)];
+      d.push(d[2] ^ d[3] ^ d[4]);
+      return { f: 36700, p: bytesP([3456, 1728], 432, 1296, 432, d, 74000) };
+    }
+    if (pr.slice(0, 4) === 'SIRC') {
+      var n = pr === 'SIRC' ? 5 : pr === 'SIRC15' ? 8 : 13, one = [2400, 600], tot;
+      for (i = 0; i < 7; i++) one.push((c >> i) & 1 ? 1200 : 600, 600);
+      for (i = 0; i < n; i++) one.push((a >> i) & 1 ? 1200 : 600, 600);
+      tot = one.reduce(function (x, y) { return x + y; }, 0); one[one.length - 1] += Math.max(10000, 45000 - tot);
+      return { f: 40000, p: one.concat(one, one) };
+    }
+    if (pr === 'RC5') {
+      l = [];
+      d = [1, (c >> 6) & 1 ? 0 : 1, tg ? 1 : 0];
+      for (i = 4; i >= 0; i--) d.push((a >> i) & 1);
+      for (i = 5; i >= 0; i--) d.push((c >> i) & 1);
+      d.forEach(function (x) { l.push([x ? 0 : 1, 889], [x ? 1 : 0, 889]); });
+      return { f: 36000, p: merge(l, 89000) };
+    }
+    if (pr === 'RC6') {
+      l = [[1, 2664], [0, 888]];
+      d = [[1, 444], [0, 444], [0, 444], [0, 444], [tg ? 1 : 0, 888]];
+      for (i = 7; i >= 0; i--) d.push([(a >> i) & 1, 444]);
+      for (i = 7; i >= 0; i--) d.push([(c >> i) & 1, 444]);
+      d.forEach(function (x) { l.push([x[0] ? 1 : 0, x[1]], [x[0] ? 0 : 1, x[1]]); });
+      return { f: 36000, p: merge(l, 83000) };
+    }
+    if (pr === 'RC6A') { // modo 6, 28 bit
+      l = [[1, 2664], [0, 888]];
+      d = [[1, 444], [1, 444], [1, 444], [0, 444], [tg ? 1 : 0, 888]];
+      for (i = 27; i >= 0; i--) d.push([(c >> i) & 1, 444]);
+      d.forEach(function (x) { l.push([x[0] ? 1 : 0, x[1]], [x[0] ? 0 : 1, x[1]]); });
+      return { f: 36000, p: merge(l, 83000) };
+    }
+    return null;
+  }
+  function tv(set, fn, tg) {
+    var c = set.c[fn];
+    if (c === undefined) return null;
+    return typeof c === 'number' ? enc(set.p, set.a, c, tg) : enc(c[0], c[1], c[2], tg);
+  }
+  return { acBytes: acBytes, acPattern: acPattern, enc: enc, tv: tv, AC_FREQ: 36700 };
+})();
+if (typeof module !== 'undefined') module.exports = IRP;
+</script><script>// Codici TV: Flipper-IRDB (CC0)
+var TVDB=[{"b":"LG","p":"NEC","a":4,"c":{"power":8,"volu":2,"vold":3,"mute":9,"chu":0,"chd":1,"up":64,"down":65,"left":7,"right":6,"ok":68,"back":40,"home":124,"menu":67,"input":11,"exit":91,"netflix":86,"prime":92,"disney":49,"h1":206,"h2":204,"h3":233,"d0":16,"d1":17,"d2":18,"d3":19,"d4":20,"d5":21,"d6":22,"d7":23,"d8":24,"d9":25,"list":76}},{"b":"Samsung","p":"Samsung32","a":7,"c":{"power":2,"volu":7,"vold":11,"mute":15,"chu":18,"chd":16,"up":96,"down":97,"left":101,"right":98,"ok":104,"back":88,"home":121,"menu":26,"input":1,"exit":45,"netflix":243,"prime":244,"disney":223,"h1":233,"h2":190,"h3":194,"d0":17,"d1":4,"d2":5,"d3":6,"d4":8,"d5":9,"d6":10,"d7":12,"d8":13,"d9":14,"list":107}},{"b":"Sony","p":"SIRC","a":1,"c":{"power":21,"volu":18,"vold":19,"mute":20,"chu":16,"chd":17,"up":116,"down":117,"left":52,"right":51,"ok":101,"back":59,"home":96,"menu":96,"input":37,"exit":99,"netflix":["SIRC15",26,124],"h1":["SIRC15",26,90],"h2":["SIRC15",26,91],"h3":["SIRC15",26,92],"d0":9,"d1":0,"d2":1,"d3":2,"d4":3,"d5":4,"d6":5,"d7":6,"d8":7,"d9":8}},{"b":"Philips","p":"RC6","a":0,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":88,"down":89,"left":90,"right":91,"ok":92,"back":10,"home":84,"menu":64,"input":56,"exit":159,"netflix":118,"prime":186,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9,"list":210}},{"b":"Philips","p":"RC5","a":0,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"ok":43,"input":56,"exit":15,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Philips","p":"NECext","a":48384,"c":{"power":65025,"volu":62220,"vold":61200,"mute":64260,"chu":59160,"chd":58140,"up":62475,"down":61455,"ok":61965,"menu":62730,"input":63240}},{"b":"Panasonic","p":"Kaseikyo","a":2097792,"c":{"power":976,"volu":512,"vold":528,"mute":800,"chu":832,"chd":848,"up":["Kaseikyo",18875008,160],"down":["Kaseikyo",18875008,176],"left":["Kaseikyo",18875008,224],"right":["Kaseikyo",18875008,240],"ok":["Kaseikyo",18875008,144],"back":["Kaseikyo",52429440,320],"home":["Kaseikyo",35652233,336],"menu":["Kaseikyo",18875008,288],"input":80,"exit":["Kaseikyo",52429440,304],"netflix":["Kaseikyo",52429449,800],"prime":["Kaseikyo",52429449,720],"d0":400,"d1":256,"d2":272,"d3":288,"d4":304,"d5":320,"d6":336,"d7":352,"d8":368,"d9":384,"list":["Kaseikyo",52429449,912]}},{"b":"Hisense","p":"NECext","a":48896,"c":{"power":61965,"volu":47940,"vold":48195,"mute":61710,"chu":46410,"chd":46155,"up":59670,"down":59415,"left":58905,"right":59160,"ok":59925,"back":46920,"home":57120,"menu":60180,"input":60690,"exit":41820,"netflix":47175,"prime":17595,"disney":38250,"d0":65280,"d1":65025,"d2":64770,"d3":64515,"d4":64260,"d5":64005,"d6":63750,"d7":63495,"d8":63240,"d9":62985,"list":56865}},{"b":"Hisense","p":"NEC","a":4,"c":{"power":8,"volu":2,"vold":3,"mute":9,"chu":0,"chd":1,"up":86,"down":87,"left":88,"right":89,"ok":90,"back":4,"home":74,"menu":67,"input":11,"exit":77,"netflix":76,"prime":71,"disney":206,"d0":16,"d1":17,"d2":18,"d3":19,"d4":20,"d5":21,"d6":22,"d7":23,"d8":24,"d9":25}},{"b":"TCL","p":"NECext","a":51178,"c":{"power":59415,"volu":61455,"vold":61200,"mute":57120,"up":58905,"down":52275,"left":57630,"right":53805,"ok":54570,"back":39270,"home":64515,"menu":40545,"exit":39270,"netflix":44370,"prime":46155,"disney":62220}},{"b":"TCL","p":"RCA","a":15,"c":{"power":84,"volu":244,"vold":116,"mute":252,"chu":180,"chd":52,"up":154,"down":26,"left":106,"right":234,"ok":47,"back":228,"home":16,"menu":243,"input":197,"exit":96,"netflix":247,"prime":131,"d0":12,"d1":140,"d2":76,"d3":204,"d4":44,"d5":172,"d6":108,"d7":236,"d8":28,"d9":156,"list":134}},{"b":"Sharp","p":"NECext","a":32512,"c":{"power":62730,"volu":57630,"vold":41055,"mute":44880,"chu":57375,"chd":41820,"up":41310,"down":43350,"left":42075,"right":42840,"ok":42330,"menu":43095,"input":44115,"exit":45390}},{"b":"Sharp","p":"NEC","a":40,"c":{"power":11,"volu":14,"vold":15,"mute":16,"chu":12,"chd":13,"d0":9,"d1":0,"d2":1,"d3":2,"d4":3,"d5":4,"d6":5,"d7":6,"d8":7,"d9":8}},{"b":"Sharp","p":"NEC","a":4,"c":{"power":8,"volu":2,"vold":3,"mute":9,"up":86,"down":87,"left":88,"right":89,"ok":90,"back":4,"home":67,"netflix":76}},{"b":"Toshiba","p":"NEC","a":64,"c":{"power":18,"volu":26,"vold":30,"mute":16,"chu":27,"chd":31,"up":25,"down":29,"left":66,"right":64,"ok":33,"back":100,"menu":91,"input":20,"exit":67,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9,"list":71}},{"b":"Toshiba","p":"NECext","a":32002,"c":{"power":47430,"volu":62220,"vold":58905,"mute":45900,"chu":61455,"chd":42330,"up":46920,"down":45645,"left":45390,"right":46665,"ok":46410,"back":61965,"home":24735,"menu":27030,"netflix":41055,"prime":24225}},{"b":"Toshiba","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":46,"menu":48,"exit":37,"netflix":39,"prime":62,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":7,"d9":9}},{"b":"Telefunken","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":46,"menu":48,"input":56,"exit":37,"netflix":39,"prime":62,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9,"list":38}},{"b":"Telefunken","p":"NECext","a":32002,"c":{"power":47430,"volu":62220,"vold":58905,"mute":45900,"chu":61455,"chd":42330,"up":46920,"down":45645,"left":45390,"right":46665,"ok":46410,"menu":47685,"input":46155,"exit":61965,"d0":65280,"d1":65025,"d2":64770,"d3":64515,"d4":64260,"d5":64005,"d6":63750,"d7":63495,"d8":63240,"d9":62985}},{"b":"Telefunken","p":"NECext","a":32512,"c":{"power":59925,"volu":58395,"vold":58650,"mute":59670,"chu":58905,"chd":59160,"up":62220,"down":61965,"left":61455,"right":61710,"ok":61200,"menu":60945,"input":60690,"exit":60435,"d0":65280,"d1":65025,"d2":64770,"d3":64515,"d4":64260,"d5":64005,"d6":63750,"d7":63495,"d8":63240,"d9":62985}},{"b":"Grundig","p":"RC5","a":0,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":22,"down":23,"left":19,"right":18,"ok":53,"input":56,"d0":0}},{"b":"Haier","p":"NEC","a":4,"c":{"power":8,"volu":2,"vold":3,"mute":9,"chu":0,"chd":1,"ok":68,"menu":67,"input":11,"exit":91,"d0":16,"d1":17,"d2":18,"d3":19,"d4":20,"d5":21,"d6":22,"d7":23,"d8":24,"d9":25,"list":75}},{"b":"Thomson","p":"RCA","a":15,"c":{"power":84,"volu":244,"vold":116,"mute":252,"chu":180,"chd":52,"up":154,"down":26,"left":106,"right":234,"ok":47,"back":228,"menu":16,"input":197,"exit":96,"d0":12,"d1":140,"d2":76,"d3":204,"d4":44,"d5":172,"d6":108,"d7":236,"d8":28,"d9":156,"list":134}},{"b":"Akai","p":"NECext","a":29185,"c":{"power":57630,"volu":62730,"vold":63750,"mute":41820,"chu":46920,"chd":47940,"up":64515,"down":41310,"left":64770,"right":48960,"ok":41055,"menu":58140,"input":63495,"exit":59160,"d0":60435,"d1":58650,"d2":57375,"d3":42840,"d4":59670,"d5":58395,"d6":43860,"d7":60690,"d8":59415,"d9":44880}},{"b":"Finlux","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":48,"input":56,"exit":37,"d0":0,"d1":1,"d2":2,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Medion","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":48,"menu":48,"input":56,"exit":37,"netflix":39,"prime":62,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Strong","p":"Samsung32","a":14,"c":{"power":12,"volu":20,"vold":21,"mute":13,"up":66,"down":67,"left":68,"right":69,"home":120,"menu":17,"input":15,"exit":181,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Strong","p":"NEC","a":160,"c":{"power":28,"volu":64,"vold":93,"mute":95,"chu":3,"chd":31,"up":89,"down":81,"left":86,"right":20,"ok":85,"back":19,"menu":90,"input":26,"exit":16,"d0":68,"d1":83,"d2":80,"d3":18,"d4":79,"d5":76,"d6":14,"d7":75,"d8":72,"d9":10,"list":6}},{"b":"JVC","p":"Samsung32","a":14,"c":{"power":12,"volu":20,"vold":21,"mute":13,"chu":18,"chd":19,"up":66,"down":67,"left":68,"right":69,"ok":70,"back":187,"home":120,"menu":17,"input":15,"exit":181,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"JVC","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":46,"menu":48}},{"b":"Hitachi","p":"RC5","a":3,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"home":48,"menu":48,"input":56,"exit":37,"netflix":39,"prime":62,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Hitachi","p":"NEC","a":80,"c":{"power":18,"volu":26,"vold":30,"mute":16,"chu":27,"chd":31,"up":25,"down":29,"left":70,"right":71,"ok":10,"back":64,"home":126,"menu":73,"input":20,"exit":68,"netflix":88,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9,"list":24}},{"b":"Blaupunkt","p":"NECext","a":32512,"c":{"power":62730,"volu":57630,"vold":41055,"mute":44880,"chu":57375,"chd":41820,"up":41310,"down":["NECext",12048,43350],"left":42075,"right":42840,"ok":42330,"menu":43095,"input":44115,"exit":45390}},{"b":"Nevir","p":"NEC","a":1,"c":{"power":16,"volu":14,"vold":15,"mute":23,"chu":12,"chd":13,"up":25,"down":26,"left":27,"right":28,"ok":29,"menu":21,"input":18,"exit":22}},{"b":"United","p":"NEC","a":64,"c":{"power":18,"volu":26,"vold":30,"chu":27,"chd":31,"up":25,"left":70,"right":71,"ok":10,"menu":91,"input":20,"exit":68}},{"b":"Bush","p":"RC5","a":1,"c":{"power":12,"volu":16,"vold":17,"mute":13,"chu":32,"chd":33,"up":20,"down":19,"left":21,"right":22,"ok":53,"back":10,"input":56,"exit":37,"netflix":39,"d0":0,"d1":1,"d2":2,"d3":3,"d4":4,"d5":5,"d6":6,"d7":7,"d8":8,"d9":9}},{"b":"Bush","p":"NEC","a":8,"c":{"power":215,"volu":128,"vold":142,"mute":223,"chu":131,"chd":134,"up":146,"down":216,"left":151,"right":159,"ok":155,"menu":212,"input":177,"exit":220,"d0":217,"d1":149,"d2":153,"d3":157,"d4":214,"d5":218,"d6":222,"d7":150,"d8":154,"d9":158}},{"b":"Marantz","p":"RC5","a":16,"c":{"power":12,"volu":16,"vold":17,"mute":13,"up":80,"down":81,"left":85,"right":86,"ok":87,"s_tv":["RC5",0,63],"s_sat":["RC5",6,63],"s_cd":["RC5",20,63],"s_mp":["RC5",5,63],"s_tun":["RC5",17,63],"s_ph":["RC5",21,63]},"q1":[["Audio TV","s_tv"],["Decoder","s_sat"],["CD","s_cd"]],"q2":[["Media player","s_mp"],["Radio","s_tun"],["Phono","s_ph"]]},{"b":"Apple TV","p":"NECext","a":34798,"t":"home","c":{"ok":35932,"up":35850,"down":35852,"left":35849,"right":35846,"back":35843,"play":35935,"home":["NECext",34789,65088],"pon":["NECext",34789,65068],"poff":["NECext",34789,65066]},"q1":[["Play / Pausa","play"]],"q2":[["Accendi","pon"],["Spegni","poff"]]},{"b":"Apple TV","p":"NECext","a":34798,"t":"back","c":{"ok":36356,"up":36363,"down":36365,"left":36360,"right":36359,"back":36354,"play":36446},"q1":[["Play / Pausa","play"]],"q2":[]},{"b":"Sky","p":"RC6A","a":0,"t":"home","c":{"power":530956,"home":531148,"back":530051,"menu":529964,"up":530008,"down":530009,"left":530010,"right":530011,"ok":530012,"chu":529952,"chd":529953,"play":529982,"plus":529968,"col":529967,"d0":529920,"d1":529921,"d2":529922,"d3":529923,"d4":529924,"d5":529925,"d6":529926,"d7":529927,"d8":529928,"d9":529929},"q1":[["Play / Pausa","play"]],"q2":[["+ Playlist","plus"],["Tasti colorati","col"]]}];
+if(typeof module!=="undefined")module.exports=TVDB;
+</script><script>// Protocollo Wi-Fi LG webOS. Dati di abbinamento da lgtv2 (MIT).
+var TVN=function(io,ui,store){ // io:{find,open,send,close} ui:{state(s,arg)} store:{get,set}
+ var PAIR={"forcePairing":false,"pairingType":"PROMPT","manifest":{"manifestVersion":1,"appVersion":"1.1","signed":{"created":"20140509","appId":"com.lge.test","vendorId":"com.lge","localizedAppNames":{"":"LG Remote App","ko-KR":"\ub9ac\ubaa8\ucee8 \uc571","zxx-XX":"\u041b\u0413 R\u044d\u043cot\u044d A\u041f\u041f"},"localizedVendorNames":{"":"LG Electronics"},"permissions":["TEST_SECURE","CONTROL_INPUT_TEXT","CONTROL_MOUSE_AND_KEYBOARD","READ_INSTALLED_APPS","READ_LGE_SDX","READ_NOTIFICATIONS","SEARCH","WRITE_SETTINGS","WRITE_NOTIFICATION_ALERT","CONTROL_POWER","READ_CURRENT_CHANNEL","READ_RUNNING_APPS","READ_UPDATE_INFO","UPDATE_FROM_REMOTE_APP","READ_LGE_TV_INPUT_EVENTS","READ_TV_CURRENT_TIME"],"serial":"2f930e2d2cfe083771f68e4fe7bb07"},"permissions":["LAUNCH","LAUNCH_WEBAPP","APP_TO_APP","CLOSE","TEST_OPEN","TEST_PROTECTED","CONTROL_AUDIO","CONTROL_DISPLAY","CONTROL_INPUT_JOYSTICK","CONTROL_INPUT_MEDIA_RECORDING","CONTROL_INPUT_MEDIA_PLAYBACK","CONTROL_INPUT_TV","CONTROL_POWER","READ_APP_STATUS","READ_CURRENT_CHANNEL","READ_INPUT_DEVICE_LIST","READ_NETWORK_STATE","READ_RUNNING_APPS","READ_TV_CHANNEL_LIST","WRITE_NOTIFICATION_TOAST","READ_POWER_STATE","READ_COUNTRY_INFO","READ_SETTINGS","CONTROL_TV_SCREEN","CONTROL_TV_STANBY","CONTROL_FAVORITE_GROUP","CONTROL_USER_INFO","CHECK_BLUETOOTH_DEVICE","CONTROL_BLUETOOTH","CONTROL_TIMER_INFO","STB_INTERNAL_CONNECTION","CONTROL_RECORDING","READ_RECORDING_STATE","WRITE_RECORDING_LIST","READ_RECORDING_LIST","READ_RECORDING_SCHEDULE","WRITE_RECORDING_SCHEDULE","READ_STORAGE_DEVICE_LIST","READ_TV_PROGRAM_INFO","CONTROL_BOX_CHANNEL","READ_TV_ACR_AUTH_TOKEN","READ_TV_CONTENT_STATE","READ_TV_CURRENT_TIME","ADD_LAUNCHER_CHANNEL","SET_CHANNEL_SKIP","RELEASE_CHANNEL_SKIP","CONTROL_CHANNEL_BLOCK","DELETE_SELECT_CHANNEL","CONTROL_CHANNEL_GROUP","SCAN_TV_CHANNELS","CONTROL_TV_POWER","CONTROL_WOL"],"signatures":[{"signatureVersion":1,"signature":"eyJhbGdvcml0aG0iOiJSU0EtU0hBMjU2Iiwia2V5SWQiOiJ0ZXN0LXNpZ25pbmctY2VydCIsInNpZ25hdHVyZVZlcnNpb24iOjF9.hrVRgjCwXVvE2OOSpDZ58hR+59aFNwYDyjQgKk3auukd7pcegmE2CzPCa0bJ0ZsRAcKkCTJrWo5iDzNhMBWRyaMOv5zWSrthlf7G128qvIlpMT0YNY+n/FaOHE73uLrS/g7swl3/qH/BGFG2Hu4RlL48eb3lLKqTt2xKHdCs6Cd4RMfJPYnzgvI4BNrFUKsjkcu+WD4OO2A27Pq1n50cMchmcaXadJhGrOqH5YmHdOCj5NSHzJYrsW0HPlpuAx/ECMeIZYDh6RMqaFM2DXzdKX9NmmyqzJ3o/0lkk/N97gfVRLW5hA29yeAwaCViZNCP8iC9aO0q9fQojoa7NQnAtw=="}]}};
+ var APPS={netflix:{n:'Netflix',id:'netflix',re:/netflix/i},prime:{n:'Prime Video',id:'amazon',re:/prime ?video|amazon/i},disney:{n:'Disney+',id:'com.disney.disneyplus-prod',re:/^disney ?(\+|plus)/i}};
+ var on=false,ready=false,want=null,pts=null,retried=false,cb={},n=0,to,ip=null,finding=null;
+ function tmo(ms,f){clearTimeout(to);to=setTimeout(f,ms)}
+ function req(uri,pl,f){var id='r'+(++n);cb[id]=f;io.send(JSON.stringify({type:'request',id:id,uri:uri,payload:pl||{}}))}
+ function reset(){on=ready=false;pts=null;cb={};clearTimeout(to)}
+ function fail(){reset();io.close();if(store.get('ip')&&!retried){retried=true;finding='auto';ui.state('search');io.find();return}ui.state('fail')}
+ function open(a){ip=a;reset();ui.state('connect');tmo(12000,fail);io.open(a)}
+ function launch(){var a=APPS[want],id=a.id;if(!want)return;
+  if(pts){var hit=null;pts.forEach(function(p){if(p.id==a.id)hit=p.id});if(!hit)pts.forEach(function(p){if(!hit&&a.re.test(p.title||''))hit=p.id});
+   if(!hit){want=null;ui.state('missing',a.n);return}id=hit}
+  tmo(6000,fail);
+  req('ssap://system.launcher/launch',{id:id},function(m){clearTimeout(to);want=null;retried=false;var ok=m.type!='error'&&(m.payload||{}).returnValue!==false;ui.state(ok?'ok':'missing',a.n)})}
+ function registered(p){clearTimeout(to);ready=true;store.set('ip',ip);if(p['client-key'])store.set('key',p['client-key']);
+  tmo(5000,function(){launch()});
+  req('ssap://com.webos.applicationManager/listLaunchPoints',{},function(m){clearTimeout(to);var l=(m.payload||{}).launchPoints;if(m.type!='error'&&l&&l.length)pts=l;launch()});
+  if(!want)ui.state('ok','')}
+ this.ev=function(t,d){
+  if(t=='found'){var f=d?d.split('\n').map(function(x){x=x.split('\t');return{ip:x[0],name:x[1]}}):[],auto=finding=='auto';finding=null;
+   if(!f.length){if(auto)ui.state('fail');else ui.state('none')}
+   else if(auto){var same=f.filter(function(x){return x.ip==store.get('ip')})[0];if(same||f.length==1)open((same||f[0]).ip);else ui.state('pick',f)}
+   else if(f.length==1&&!(ui.used&&ui.used(f[0].ip)))open(f[0].ip);else ui.state('pick',f);return}
+  if(t=='open'){on=true;var p=JSON.parse(JSON.stringify(PAIR)),k=store.get('key');if(k)p['client-key']=k;io.send(JSON.stringify({type:'register',id:'reg',payload:p}));return}
+  if(t=='fail'){fail();return}
+  if(t=='close'){var busy=want!=null||!ready;reset();if(busy)fail();return}
+  if(t=='msg'){var m;try{m=JSON.parse(d)}catch(e){return}
+   if(m.id=='reg'){if(m.type=='registered')registered(m.payload||{});
+    else if(m.type=='error'){reset();store.set('key','');io.close();want=null;ui.state('denied')}
+    else if((m.payload||{}).pairingType=='PROMPT'){ui.state('prompt');tmo(60000,function(){reset();io.close();ui.state('denied')})}return}
+   if(cb[m.id]){var f2=cb[m.id];delete cb[m.id];f2(m)}}};
+ this.app=function(k){want=k;retried=false;if(ready)launch();else if(store.get('ip'))open(store.get('ip'));else ui.state('setup',APPS[k].n)};
+ this.find=function(){finding='user';retried=true;ui.state('search');io.find()};
+ this.use=function(a){retried=true;open(a)};
+ this.cancel=function(){want=null;finding=null;if(!ready){reset();io.close()}};
+};
+if(typeof module!=='undefined')module.exports=TVN;
+</script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},all=function(s){return [].slice.call(document.querySelectorAll(s))};
+var ORD=['JKE','DKE','RKR','NKE','LKE','CKP'];
+var COL={heat:'#ff9f0a',cool:'#64d2ff',dry:'#66d4cf',auto:'#e5e5ea'},NAME={heat:'Caldo',cool:'Freddo',dry:'Deumidifica',auto:'Automatico'};
+var st={model:'JKE',ready:false,power:false,mode:'heat',temp:21,fan:7,swing:true,quiet:false,powerful:false};
+var VER='0.4',UPURL='https://raw.githubusercontent.com/simonemagri/kobo-dashboard/main/telecomando/aggiornamento.txt';
+var br=window.IR||null;
+function G(k){try{return br&&br.get?br.get(k):localStorage.getItem(k)}catch(e){return null}}
+function P(k,v){try{if(br&&br.set)br.set(k,v);else localStorage.setItem(k,v)}catch(e){}}
+try{var o=JSON.parse(G('st'));if(o)for(var k in o)st[k]=o[k]}catch(e){}
+function save(){P('st',JSON.stringify(st))}
+var dev={cur:0,list:[{id:1,n:'LG',b:'LG',s:0},{id:2,n:'Samsung',b:'Samsung',s:0,na:1},{id:3,n:'Sony',b:'Sony',s:0},{id:4,n:'Marantz',b:'Marantz',s:0}]};
+try{var o2=JSON.parse(G('dev'));if(o2&&o2.list&&o2.list.length)dev=o2}catch(e){}
+if(!(dev.m>=4)){[['Apple TV','Apple TV'],['Sky','Sky']].forEach(function(x){if(!dev.list.some(function(y){return y.b==x[1]})){var id=1;dev.list.forEach(function(y){id=Math.max(id,y.id+1)});dev.list.push({id:id,n:x[0],b:x[1],s:0})}});dev.m=4}
+function sdev(){P('dev',JSON.stringify(dev))}
+function sets(b){return TVDB.filter(function(x){return b=='*'?x.c.volu!==undefined&&!x.q1:x.b==b})}
+function me(){return dev.list[dev.cur]||dev.list[0]}
+function myset(){var l=sets(me().b);return l[me().s]||l[0]}
+var has=false;try{has=!!br&&br.hasIr()}catch(e){}
+if(!has){$('banner').style.display='block';$('banner').textContent=br?'Questo telefono non ha l\u2019infrarosso.':'Anteprima: qui i tasti non inviano segnali.'}
+function tx(f,p,rep){if(has)br.send(f,p.join(','),!!rep)}
+function buzz(){if(br)try{br.buzz()}catch(e){}}
+function ac(s){tx(IRP.AC_FREQ,IRP.acPattern(IRP.acBytes(s)))}
+var tmr;function push(d){save();draw();if(!st.power)return;clearTimeout(tmr);tmr=setTimeout(function(){ac(st)},d||0)}
+function draw(){
+ $('temp').innerHTML=st.temp+'<i>\u00b0</i>';$('sub').textContent=st.power?NAME[st.mode]:'Spento';
+ $('hero').className='card'+(st.power?' on':'');$('hero').style.background=st.power?COL[st.mode]:'';
+ all('#pow button').forEach(function(b){b.className=(b.getAttribute('data-v')=='1')==st.power?'on':''});
+ all('#modes .k').forEach(function(b){b.style.color=b.getAttribute('data-v')==st.mode?COL[st.mode]:''});
+ all('#fan button').forEach(function(b){b.className=+b.getAttribute('data-v')==st.fan?'on':''});
+ all('#opts .k').forEach(function(b){b.className='k'+(st[b.getAttribute('data-v')]?' on':'')});
+}
+function tap(b,f){b.addEventListener('click',function(){buzz();f(b.getAttribute('data-v'))})}
+function dt(n){st.temp=Math.max(16,Math.min(30,st.temp+n));push(400)}
+tap($('tm'),function(){dt(-1)});tap($('tp'),function(){dt(1)});
+all('#pow button').forEach(function(b){tap(b,function(v){
+ var was=st.power;st.power=v=='1';save();draw();clearTimeout(tmr);
+ var s=JSON.parse(JSON.stringify(st));if(st.model=='CKP')s.power=was!=st.power;ac(s)})});
+all('#modes .k').forEach(function(b){tap(b,function(v){st.mode=v;push(150)})});
+all('#fan button').forEach(function(b){tap(b,function(v){st.fan=+v;push(150)})});
+all('#opts .k').forEach(function(b){tap(b,function(v){st[v]=!st[v];if(v=='quiet'&&st.quiet)st.powerful=false;if(v=='powerful'&&st.powerful)st.quiet=false;push(150)})});
+var h='';[1,2,3,4,5,6,7,8,9].forEach(function(n){h+='<button class="k" data-c="d'+n+'">'+n+'</button>'});
+h+='<button class="k" data-c="list" style="font-size:14px">Lista</button><button class="k" data-c="d0">0</button><button class="k" data-c="exit" style="font-size:14px">Esci</button>';$('keys').innerHTML=h;
+var tg=0;function tvs(s,c,r){if(!r)tg^=1;var x=IRP.tv(s,c,tg);if(x)tx(x.f,x.p,r);return !!x}
+var VOL={volu:1,vold:1,mute:1};
+function vdev(){var d=me();return d.v?dev.list.filter(function(x){return x.id==d.v})[0]:null}
+function setOf(d){var l=sets(d.b);return l[d.s]||l[0]}
+function setFor(c){var s=myset(),v;if(s.c[c]===undefined&&VOL[c]&&(v=vdev()))return setOf(v);return s}
+function tv(c,r){return tvs(setFor(c),c,r)}
+function askVol(){sheet('Volume','Con quale dispositivo regolo il volume quando usi '+me().n+'?',null,null,{items:dev.list.filter(function(x){return setOf(x).c.volu!==undefined}).map(function(x){return{t:x.n,sel:x.id==me().v,f:function(){me().v=x.id;sdev();drawTv();shut();toast('Volume: '+x.n)}}})})}
+function wire(b){var c=b.getAttribute('data-c'),rp=b.getAttribute('data-r'),t1,t2,touch=0;
+ function dn(){if(!has&&br)return;if(!tv(c)){if(VOL[c]){askVol();return}toast('Questo tasto non c\u2019\u00e8 per '+me().n);return}buzz();b.classList.add('dn');if(rp)t1=setTimeout(function(){t2=setInterval(function(){tv(c,1)},160)},450)}
+ function up(){b.classList.remove('dn');clearTimeout(t1);clearInterval(t2)}
+ b.addEventListener('touchstart',function(e){touch=1;e.preventDefault();up();dn()});b.addEventListener('touchend',up);b.addEventListener('touchcancel',up);
+ b.addEventListener('mousedown',function(){if(!touch)dn()});b.addEventListener('mouseup',up);b.addEventListener('mouseleave',up);
+ b.addEventListener('keydown',function(e){if(e.keyCode==13||e.keyCode==32)tv(c)})}
+all('[data-c]').forEach(wire);
+tap($('kb'),function(){var n=$('keys').style.display!='flex';$('keys').style.display=n?'flex':'none';$('pad').style.display=n?'none':'block';$('kb').style.color=n?'#fff':''});
+var tt;function toast(s){var e=$('toast');e.firstChild.textContent=s;e.style.display='block';clearTimeout(tt);tt=setTimeout(function(){e.style.display='none'},2600)}
+var act;function sheet(t,p,b,f,o){o=o||{};$('toast').style.display='none';$('sheet').style.display='block';$('sh').textContent=t;$('sp').textContent=p;$('s1').style.display=b?'block':'none';$('s1').textContent=b||'';act=f;$('sip').style.display=o.ip?'block':'none';$('snm').style.display=o.name!==undefined?'block':'none';if(o.name!==undefined)$('snm').value=o.name;$('sl').innerHTML='';$('sl').className=o.two?'two':'';$('s2').textContent=o.close||'Chiudi';$('sp').style.display=p?'block':'none';
+ (o.items||[]).forEach(function(x){var e=document.createElement('button');e.className='it'+(x.sel?' sel':'');e.appendChild(document.createTextNode(x.t));if(x.s){var i=document.createElement('i');i.textContent=x.s;e.appendChild(i)}e.onclick=function(){buzz();x.f()};$('sl').appendChild(e)});
+ (o.list||[]).forEach(function(x){var e=document.createElement('button');e.className='big';e.textContent=x.name+' · '+x.ip;e.onclick=function(){buzz();net.use(x.ip)};$('sl').appendChild(e)})}
+function shut(){$('sheet').style.display='none';$('sip').blur();$('snm').blur()}
+var IPR=/^(\d{1,3}\.){3}\d{1,3}$/;function useIp(){var v=$('sip').value.trim().replace(/,/g,'.');if(IPR.test(v))net.use(v);else $('sp').textContent='Scrivi l\u2019indirizzo completo, per esempio 192.168.1.50.'}
+var S={
+ setup:function(n){sheet('Collega la TV','Per aprire '+n+' serve il Wi-Fi. Accendi la TV e controlla che telefono e TV siano sulla stessa rete. Si fa una volta sola.','Cerca la TV',function(){net.find()})},
+ search:function(){sheet('Cerco la TV','Ci vogliono pochi secondi.')},
+ connect:function(){if($('sheet').style.display=='block')sheet('Mi collego','La TV \u00e8 stata trovata.')},
+ prompt:function(){sheet('Guarda la TV','\u00c8 comparsa una richiesta: scegli Accetta con OK. Usa questi tasti o il telecomando.')
+  ;var r=document.createElement('div');r.className='row g';[['left','\u2039','Sinistra'],['ok','OK','OK'],['right','\u203a','Destra']].forEach(function(x){var e=document.createElement('button');e.className='big'+(x[0]=='ok'?' w':'');e.style.cssText='flex:1;font-size:'+(x[0]=='ok'?17:28)+'px';e.textContent=x[1];e.setAttribute('aria-label',x[2]);e.onclick=function(){buzz();tv(x[0])};r.appendChild(e)});$('sl').appendChild(r)},
+ pick:function(l){sheet('Quale TV?','Scegli quella che vuoi collegare a '+me().n+'.',null,null,{list:l})},
+ none:function(){sheet('TV non trovata','Accendila e controlla il Wi-Fi, poi riprova. Oppure scrivi il suo indirizzo IP: sulla TV \u00e8 nelle impostazioni di rete.','Collega',useIp,{ip:1});var e=document.createElement('button');e.className='big';e.textContent='Cerca di nuovo';e.onclick=function(){buzz();net.find()};$('sl').appendChild(e)},
+ fail:function(){S.none();$('sh').textContent='La TV non risponde'},
+ denied:function(){sheet('Collegamento rifiutato','La TV non ha accettato la richiesta. Riprova e scegli Accetta sullo schermo.','Riprova',function(){net.find()})},
+ missing:function(n){shut();toast(n+' non \u00e8 installata sulla TV')},
+ ok:function(n){shut();toast(n?'Apro '+n:'TV collegata')}};
+var net,LGW=function(a){return 'ws://'+a+':3000/ wss://'+a+':3001/'};
+function mknet(){if(net)net.cancel();if(br&&br.wsClose)br.wsClose();
+ net=new TVN({find:function(){br.find('urn:lge-com:service:webos-second-screen:1','webos-second-screen')},open:function(a){br.wsOpen(LGW(a))},send:function(t){br.wsSend(t)},close:function(){if(br&&br.wsClose)br.wsClose()}},
+ {state:function(s,a){S[s](a)},used:function(ip){return dev.list.some(function(x){return x!==me()&&x.ip==ip})}},{get:function(k){return me()[k]||''},set:function(k,v){me()[k]=v;sdev()}})}
+window.tvEv=function(t,d){net.ev(t,d)};
+tap($('s1'),function(){if(act)act()});tap($('s2'),function(){net.cancel();shut()});
+var APN={netflix:'Netflix',prime:'Prime Video',disney:'Disney+'};
+function mk(t,c,box){var e=document.createElement('button');e.className='k';e.textContent=t;box.appendChild(e);if(typeof c=='string'){e.setAttribute('data-c',c);wire(e)}else tap(e,c)}
+function drawTv(){var d=me(),s=myset(),vd=s.c.volu===undefined&&vdev();$('vl').textContent=vd?vd.n:'Volume',A=$('apps'),I=$('ins');$('tvn').firstChild.textContent=d.n;A.innerHTML=I.innerHTML='';
+ if(s.q1)s.q1.forEach(function(x){mk(x[0],x[1],A)});
+ else if(!d.na)['netflix','prime','disney'].forEach(function(a){
+  if(d.b=='LG')mk(APN[a],function(){if(!br)toast('Nell\u2019app apre '+APN[a]+' sulla TV');else net.app(a)},A);
+  else if(s.c[a]!==undefined)mk(APN[a],a,A)});
+ (s.q2||[['Ingressi','input'],['HDMI 1','h1'],['HDMI 2','h2'],['HDMI 3','h3']].filter(function(x){return s.c[x[1]]!==undefined})).forEach(function(x){mk(x[0],x[1],I)});
+ A.style.display=A.children.length?'flex':'none';I.style.display=I.children.length?'flex':'none';
+ all('#p-tv [data-c]').forEach(function(b){b.classList[setFor(b.getAttribute('data-c')).c[b.getAttribute('data-c')]===undefined?'add':'remove']('na')})}
+function pickTv(i){dev.cur=i;sdev();mknet();drawTv();shut()}
+function tvList(){sheet('Dispositivi','','Aggiungi',brands,{items:dev.list.map(function(x,i){return{t:x.n,s:x.b=='*'?'':x.b==x.n?'':x.b,sel:i==dev.cur,f:function(){pickTv(i)}}}).concat([{t:'Modifica '+me().n,s:'\u203a',f:edit}])})}
+function brands(){var b=[];TVDB.forEach(function(x){if(b.indexOf(x.b)<0)b.push(x.b)});sheet('Che marca \u00e8?','',null,null,{two:1,items:b.map(function(n){return{t:n,f:function(){tryTv(n,null)}}}).concat([{t:'Altra marca',f:function(){tryTv('*',null)}}])})}
+function tryTv(b,d){shut();var l=sets(b);var nv=l[0].c.volu===undefined;wizard({h:'Prova il telecomando',a:'Accendi '+(b=='*'?'la TV':b)+', punta '+(nv?'verso il box':'verso lo schermo')+' il bordo alto del telefono e tocca Prova: '+(nv?'preme Home o Indietro.':'alza il volume.'),b:nv?'Se reagisce, \u00e8 la variante giusta.':'Se il volume si muove, \u00e8 la variante giusta.',n:l.length,i:d?d.s:0,l:function(i){return b=='*'?'Codici '+l[i].b:'Variante '+(i+1)},
+ t:function(i){tvs(l[i],l[i].t||'volu')},x:function(){},y:function(i){if(d){d.b=b;d.s=i;sdev();drawTv();toast('Variante salvata');return}
+  var id=1;dev.list.forEach(function(x){id=Math.max(id,x.id+1)});dev.list.push({id:id,n:b=='*'?'TV':b,b:b,s:i});pickTv(dev.list.length-1);rename('Come la chiamo?')}})}
+function rename(t){sheet(t,'Per esempio la stanza.','Salva',function(){var v=$('snm').value.trim();if(!v){$('sp').textContent='Scrivi un nome.';return}me().n=v;sdev();drawTv();shut()},{name:me().n})}
+function edit(){var d=me(),it=[{t:'Cambia nome',s:d.n,f:function(){rename('Cambia nome')}},{t:'Cambia variante dei codici',f:function(){tryTv(d.b,d)}}];
+ if(!myset().q1)it.push({t:'Tasti Netflix e altre app',s:d.na?'No':'S\u00ec',f:function(){d.na=d.na?0:1;sdev();drawTv();edit()}});
+ if(d.ip)it.push({t:'Scollega il Wi-Fi',s:d.ip,f:function(){d.ip=d.key='';sdev();mknet();edit()}});
+ if(myset().c.volu===undefined)it.push({t:'Volume con',s:vdev()?vdev().n:'Scegli',f:askVol});
+ if(dev.list.length>1)it.push({t:'Rimuovi',f:function(){sheet('Rimuovo '+d.n+'?','Puoi sempre aggiungerla di nuovo.','Rimuovi',function(){var gone=me().id;dev.list.splice(dev.cur,1);dev.list.forEach(function(x){if(x.v==gone)x.v=0});pickTv(0)},{close:'Annulla'})}});
+ sheet(d.n,'',null,null,{items:it})}
+tap($('tvn'),tvList);
+var upq=false;function settings(){sheet('Impostazioni','Versione '+VER,null,null,{items:[{t:'Trova il clima',s:'Variante '+st.model,f:function(){shut();wo()}},{t:'Dispositivi',s:String(dev.list.length),f:function(){go('tv');tvList()}},{t:'Cerca aggiornamenti',s:'\u203a',f:function(){if(!br||!br.upCheck){toast('Funziona solo nell\u2019app');return}upq=true;sheet('Cerco aggiornamenti','Un attimo.');br.upCheck(UPURL+'?t='+Date.now())}}]})}
+window.upEv=function(t,d){
+ if(t=='new'){var x=JSON.parse(d);sheet('Aggiornamento '+x.name,x.note,'Aggiorna',function(){sheet('Aggiorno','Non chiudere l\u2019app.');br.upApply()},{close:'Dopo'});return}
+ if(t=='install'){sheet('Ultimo passaggio','Conferma l\u2019installazione che si \u00e8 aperta. TV e clima salvati restano.');return}
+ if(t=='err'){sheet('Aggiornamento non riuscito','Non \u00e8 cambiato niente. Controlla il Wi-Fi e riprova.');return}
+ if(!upq)return;upq=false;
+ if(t=='none')sheet('Sei aggiornato','Hai l\u2019ultima versione, la '+VER+'.');if(t=='net')sheet('Nessuna connessione','Controlla il Wi-Fi e riprova.');if(t=='bad')sheet('File non valido','L\u2019aggiornamento non ha la firma giusta, quindi non l\u2019ho installato.')};
+var pg='clima';function go(p){pg=p;all('.page').forEach(function(x){x.className='page'+(x.id=='p-'+p?' on':'')});all('.nav button').forEach(function(x){x.className=x.getAttribute('data-p')==p?'on':''});P('pg',p);if(br)try{br.page(p)}catch(e){}}
+all('.nav button').forEach(function(b){b.addEventListener('click',function(){buzz();go(b.getAttribute('data-p'))})});
+try{go(G('pg')||'clima')}catch(e){}
+window.volKey=function(up){tv(up?'volu':'vold')};
+var wz,wi=0;function wd(){$('wn').textContent=(wi+1)+' di '+wz.n;$('wl').textContent=wz.l(wi);$('wnx').style.display=wz.n>1?'block':'none'}
+function wizard(o){wz=o;$('toast').style.display='none';wi=Math.max(0,o.i);$('wh').textContent=o.h;$('wp1').textContent=o.a;$('wp2').textContent=o.b;wd();$('wiz').style.display='block'}
+function wc(){$('wiz').style.display='none'}
+function wo(){wizard({h:'Trova il clima',a:'Panasonic usa pi\u00f9 varianti di segnale. Punta il bordo alto del telefono verso il clima e tocca Prova: lo accende in caldo a 21\u00b0.',b:'Se fa bip e parte, \u00e8 quella giusta.',n:ORD.length,i:ORD.indexOf(st.model),l:function(i){return 'Variante '+ORD[i]},
+ t:function(i){ac({model:ORD[i],power:true,mode:'heat',temp:21,fan:7,swing:true})},x:function(){st.ready=true;save()},
+ y:function(i){st.model=ORD[i];st.ready=true;st.power=true;st.mode='heat';st.temp=21;st.fan=7;st.swing=true;st.quiet=st.powerful=false;save();draw()}})}
+tap($('cfg'),settings);tap($('wx'),function(){wc();wz.x()});tap($('wt'),function(){wz.t(wi)});tap($('wnx'),function(){wi=(wi+1)%wz.n;wd()});tap($('wy'),function(){wc();wz.y(wi)});
+window.back=function(){if($('sheet').style.display=='block'){net.cancel();shut();return true}if($('wiz').style.display=='block'){wc();wz.x();return true}return false};
+mknet();draw();drawTv();if(has&&!st.ready)wo();
+if(br&&br.ready)br.ready();if(br&&br.upCheck)setTimeout(function(){if($('sheet').style.display!='block'&&$('wiz').style.display!='block')br.upCheck(UPURL+'?t='+Date.now())},2500);
+})();
+</script></body></html>
