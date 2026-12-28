@@ -144,6 +144,7 @@ int kd_config_apply_json(kd_config *c, const char *json) {
     else if (!strcmp(k, "view")) {
       ok = false;
       for (int i = 0; i < 5; i++) if (cJSON_IsString(j) && !strcmp(j->valuestring, views[i])) { t.view = (kd_view)i; ok = true; }
+    } else if (!strcmp(k, "assistenza")) { ok = cJSON_IsBool(j); if (ok) t.assistenza = cJSON_IsTrue(j);
     } else if (!strcmp(k, "citta")) { ok = cJSON_IsString(j); if (ok) { char n[sizeof t.place]; kd_utf8_clean(n, sizeof n, j->valuestring, strlen(j->valuestring)); if (n[0]) strcpy(t.place, n); } }
     else if (!strcmp(k, "lat")) { ok = cJSON_IsNumber(j) && fabs(j->valuedouble) <= 90; if (ok) t.lat = j->valuedouble; }
     else if (!strcmp(k, "lon")) { ok = cJSON_IsNumber(j) && fabs(j->valuedouble) <= 180; if (ok) t.lon = j->valuedouble; }

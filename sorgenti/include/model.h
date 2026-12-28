@@ -36,6 +36,7 @@ typedef struct {
   bool show_meteo, show_lavori, show_scuola, show_poi;
   int touch_mode;               /* 0 normale, 1 specchia X, 2 specchia Y, 3 ruotato di 180 */
   kd_orario orario;
+  bool assistenza;                                        /* Kobo prestato o in riparazione: si vedono solo batteria e carica */
   bool cat_on[8]; int night_from, night_to;                /* ore 0-23; uguali = nessuna pausa */
 } kd_config;
 /* ---- studio: schede da leggere, con frasi sottolineate e appunti. Le parole sono numerate dall'inizio del testo,

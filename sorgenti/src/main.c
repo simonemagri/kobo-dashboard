@@ -811,6 +811,7 @@ static void messaggio(char *m, size_t n) {
   m[0] = 0;
   if (cfg_rc == -1) snprintf(m, n, "Mancano le impostazioni\nNon trovo il file impostazioni.txt nella cartella .adds/kdash");
   else if (cfg_rc == -4) snprintf(m, n, "Mancano le impostazioni\nServono nome del Wi-Fi e token di Todoist in impostazioni.txt");
+  else if (!cfg_rc && C.assistenza) snprintf(m, n, "In assistenza\nBatteria %d%%, %s. Non ripristinare e non togliere la scheda di memoria", pl_battery(), pl_in_carica() ? "in carica" : "non in carica");
   else if (cfg_rc) snprintf(m, n, "Impostazioni da correggere\nControlla nome Wi-Fi (max 32), password (da 8 a 63) e token in impostazioni.txt");
   else if (ultimo == ES_TOKEN) snprintf(m, n, "Token Todoist rifiutato\nCopiane uno nuovo da Todoist, Impostazioni, Integrazioni, Sviluppatore");
   else if (ultimo == ES_PASSWORD && (!D.agg || pwd_falliti >= 3)) snprintf(m, n, "Password Wi-Fi errata\nControlla WIFI_PASSWORD in impostazioni.txt");
@@ -1198,6 +1199,7 @@ static int spegni(bool scarica) {
 }
 
 static void cambia_standby(void) {
+  if (C.assistenza && !standby) return;
   in_standby(!standby);
   if (standby) { memset(&P, 0, sizeof P); studio_salva(); }
   if (standby) { esito u = ultimo; int f = falliti; figlio_ferma(); ultimo = u; falliti = f; }     /* fermato da noi: non e' un guasto */
@@ -1221,6 +1223,7 @@ static int ciclo(void) {
   pl_log("versione %s (%d), avvio: %d ingressi, cache %s, spunte da inviare %d", KDASH_NOME, KDASH_VERS, tasti, D.agg ? "presente" : "vuota", coda_attesa(&S));
   for (;;) {
     alarm(1800);                         /* se qualcosa si blocca il kernel ci chiude e run.sh riparte */
+    if (C.assistenza) { vista_tocco = -1; menu = scura = cerca_reti = false; if (standby) in_standby(false); memset(&P, 0, sizeof P); }
     if (figlio_leggi() && FI.modo != 1 && !(FI.modo == 2 && !FI.tutto)) {
       int min = falliti > 0 && falliti <= 3 && ATTESE[falliti - 1] < C.every_min ? ATTESE[falliti - 1] : C.every_min;
       if (FI.tutto && pulizia) menu = false;
@@ -1291,6 +1294,7 @@ static int ciclo(void) {
     if (FI.pid <= 0 && !standby && !scura && invio && invio - pl_mono() < s) s = invio - pl_mono();
     if (parziali > 12 && s > 31) s = 31;
     if (bassa && s > 21) s = 21;
+    if (C.assistenza && s > 20) s = 20;      /* la carica si vede subito */
     if (st_sporco && s > 15) s = 15;
     if (menu && s > 60) s = 60;
     if (torna && s > POI_RESTA - (pl_mono() - ultimo_tocco)) s = POI_RESTA - (pl_mono() - ultimo_tocco);

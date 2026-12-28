@@ -11,7 +11,7 @@ static const char *const F[] = {
 "Hai già superato giornate peggiori.", "Fidati del lavoro che non si vede.", "La prossima versione sarà migliore. Anche di te.", "Chiedere aiuto è un modo veloce di imparare.",
 "Fatto è meglio che perfetto. Poi si migliora.", "Le buone abitudini lavorano mentre dormi.", "Guarda da dove sei partito.", "Se ti emoziona, vale la fatica.",
 "Una giornata storta non fa una settimana storta.", "Scatta prima con gli occhi, poi con la macchina.", "Ordina la scrivania, si ordinano le idee.", "Non correre: arriva.",
-"Quello che ripeti diventa quello che sei.", "Il coraggio è fare con la paura in tasca.", "Tieni il telefono lontano e il sogno vicino.", "Ogni cliente contento ne porta un altro.",
+"Quello che ripeti diventa quello che sei.", "Il coraggio è fare con la paura in tasca.", "Tieni il telefono lontano e il sogno vicino.", "Respira, poi ricomincia.",
 "Le scorciatoie fanno perdere il panorama.", "Pensa in grande, inizia in piccolo.", "Oggi impara una cosa che ieri non sapevi.", "Un errore corretto vale una lezione intera.",
 "Fai la parte noiosa: quella divertente arriva dopo.", "Sei più avanti di quanto pensi.", "La calma è una tecnica, si allena.", "Lascia un po' di energia per te.",
 "Le cose belle chiedono tempo.", "Se funziona, festeggia. Anche se è piccolo.", "Meno confronti, più tentativi.", "Prenditi sul serio, ma non troppo.",
